@@ -38,7 +38,7 @@ import com.powsybl.math.matrix.SparseMatrixFactory;
 import com.powsybl.openloadflow.OpenLoadFlowParameters;
 import com.powsybl.openloadflow.graph.EvenShiloachGraphDecrementalConnectivityFactory;
 import com.powsybl.openloadflow.graph.GraphConnectivityFactory;
-import com.powsybl.openloadflow.graph.NaiveGraphConnectivityFactory;
+import com.powsybl.openloadflow.graph.dtree.DTreeGraphConnectivityFactory;
 import com.powsybl.openloadflow.network.LfBranch;
 import com.powsybl.openloadflow.network.LfBus;
 import com.powsybl.openloadflow.network.action.Actions;
@@ -233,8 +233,7 @@ public class OpenSensitivityAnalysisProvider implements SensitivityAnalysisProvi
         } else {
             // with actions, even unused, switches and branches which are open may be kept closed in the LF network and
             // opened as permanent contingencies: the connectivity needs several levels of temporary changes
-            LOGGER.warn("Naive (and slow!!!) connectivity algorithm has been selected because at least one operator strategy or action is configured");
-            selectedConnectivityFactory = new NaiveGraphConnectivityFactory<>(LfBus::getNum);
+            selectedConnectivityFactory = new DTreeGraphConnectivityFactory<>();
         }
 
         AbstractSensitivityAnalysis<?, ?> analysis;
