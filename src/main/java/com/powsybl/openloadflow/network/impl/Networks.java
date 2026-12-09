@@ -235,7 +235,7 @@ public final class Networks {
         });
         TopologyHypothesis hypothesis = hypothesisBuilder.build();
         HypotheticalTopology topology = networkParameters.isBreakers()
-                ? HypotheticalTopology.computeBusBreakerView(network, hypothesis, sw -> retainedSwitchIds.contains(sw.getId()))
+                ? HypotheticalTopology.computeBusBreakerView(network, hypothesis, retainedSwitchIds)
                 : HypotheticalTopology.compute(network, hypothesis);
 
         // the topology is the one of the LF networks of this thread until the list is closed
