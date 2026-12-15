@@ -190,11 +190,6 @@ public class WoodburyEngine {
      */
     public static Map<Integer, Double> getPhaseShiftTargets(DcLoadFlowContext loadFlowContext, DisabledNetwork disabledNetwork, List<LfAction> lfActions) {
         Map<Integer, Double> phaseShiftTargets = new LinkedHashMap<>();
-        // set transformer phase shift to 0
-        for (LfBranch lfBranch : disabledNetwork.getBranches()) {
-            loadFlowContext.getEquationSystem().getEquation(lfBranch.getNum(), DcEquationType.BRANCH_TARGET_ALPHA1)
-                    .ifPresent(equation -> phaseShiftTargets.put(equation.getColumn(), 0d));
-        }
         // set transformer phase shift to new shifting value
         for (LfAction lfAction : lfActions) {
             if (lfAction instanceof AbstractLfTapChangerAction<?> tapChangerAction && tapChangerAction.getChange() != null) {
@@ -202,6 +197,12 @@ public class WoodburyEngine {
                 loadFlowContext.getEquationSystem().getEquation(tapPositionChange.getBranch().getNum(), DcEquationType.BRANCH_TARGET_ALPHA1)
                         .ifPresent(equation -> phaseShiftTargets.put(equation.getColumn(), tapPositionChange.getNewPiModel().getA1()));
             }
+        }
+        // set transformer phase shift to 0, after the new shifting values: a phase tap changer moved by an action is
+        // disabled all the same when the contingency trips it
+        for (LfBranch lfBranch : disabledNetwork.getBranches()) {
+            loadFlowContext.getEquationSystem().getEquation(lfBranch.getNum(), DcEquationType.BRANCH_TARGET_ALPHA1)
+                    .ifPresent(equation -> phaseShiftTargets.put(equation.getColumn(), 0d));
         }
         // set transformer phase shift to 0 for disabled phase tap changers by actions
         for (LfAction lfAction : lfActions) {

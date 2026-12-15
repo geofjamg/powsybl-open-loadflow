@@ -31,6 +31,7 @@ import com.powsybl.sensitivity.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -817,6 +818,59 @@ class DcSensitivityAnalysisActionsTest extends AbstractSensitivityAnalysisTest {
             double opStratSensi = result.getSensitivityValue(opStratState, "SO_G1", branchId,
                     SensitivityFunctionType.BRANCH_ACTIVE_POWER_1, SensitivityVariableType.INJECTION_ACTIVE_POWER);
             assertEquals(refSensi, opStratSensi, LoadFlowAssert.DELTA_SENSITIVITY_VALUE, "Branch " + branchId + " sensitivity mismatch");
+        }
+    }
+
+    /**
+     * An operator strategy moves the tap of a phase tap changer which is tripped by its contingency: the phase shift
+     * of the transformer is zero, as for any tripped branch, and not the one of the new tap. Same results as a
+     * classical sensitivity analysis on a network where the transformer is disconnected.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void testPhaseShifterPositionOperatorStrategyOnTrippedPhaseShifter(boolean flowStatesSuperposition) {
+        Network network = MetrixTutorialSixBusesFactory.create();
+        runDcLf(network);
+
+        SensitivityAnalysisParameters sensiParameters = createParameters(true)
+                .setOperatorStrategiesCalculationMode(SensitivityOperatorStrategiesCalculationMode.CONTINGENCIES_AND_OPERATOR_STRATEGIES);
+
+        List<Contingency> contingencies = List.of(new Contingency("NE_NO_1", new BranchContingency("NE_NO_1")));
+        List<SensitivityFactor> factors = createFactorMatrix(
+                List.of(network.getGenerator("SO_G1")),
+                network.getBranchStream().toList());
+        List<Action> actions = List.of(new PhaseTapChangerTapPositionAction("pstChange", "NE_NO_1", false, 1));
+        List<OperatorStrategy> operatorStrategies = List.of(new OperatorStrategy("strategyPstChange",
+                ContingencyContext.all(),
+                new TrueCondition(), List.of("pstChange")));
+
+        SensitivityAnalysisResult result;
+        DcSensitivityAnalysis.flowStatesSuperposition = flowStatesSuperposition;
+        try {
+            result = sensiRunner.run(network, factors, new SensitivityAnalysisRunParameters()
+                    .setContingencies(contingencies)
+                    .setParameters(sensiParameters)
+                    .setOperatorStrategies(operatorStrategies)
+                    .setActions(actions));
+        } finally {
+            DcSensitivityAnalysis.flowStatesSuperposition = true;
+        }
+
+        var opStratState = new SensitivityState("NE_NO_1", "strategyPstChange");
+        assertSame(SensitivityAnalysisResult.Status.SUCCESS, result.getStateStatus(opStratState));
+
+        network.getTwoWindingsTransformer("NE_NO_1").getTerminal1().disconnect();
+        network.getTwoWindingsTransformer("NE_NO_1").getTerminal2().disconnect();
+        SensitivityAnalysisResult refResult = sensiRunner.run(network, factors,
+                new SensitivityAnalysisRunParameters().setParameters(createParameters(true)));
+
+        for (Branch<?> branch : network.getBranches()) {
+            if (branch.getId().equals("NE_NO_1")) {
+                continue;
+            }
+            double refFlow = refResult.getFunctionReferenceValue(SensitivityState.PRE_CONTINGENCY, branch.getId(), SensitivityFunctionType.BRANCH_ACTIVE_POWER_1);
+            double opStratFlow = result.getFunctionReferenceValue(opStratState, branch.getId(), SensitivityFunctionType.BRANCH_ACTIVE_POWER_1);
+            assertEquals(refFlow, opStratFlow, LoadFlowAssert.DELTA_POWER, "Branch " + branch.getId() + " reference flow mismatch");
         }
     }
 
