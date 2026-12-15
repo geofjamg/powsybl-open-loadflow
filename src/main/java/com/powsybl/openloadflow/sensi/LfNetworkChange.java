@@ -62,7 +62,9 @@ public class LfNetworkChange {
             }
             for (LfBranch branch : networkActivations.getEnabledNetwork().getBranches()) {
                 if (branchesStatus.containsKey(branch)) {
-                    throw new PowsyblException("Network change should not enable a branch already disabled by the contingency");
+                    throw new PowsyblException("Network change should not enable a branch already disabled by the contingency: branch '" + branch.getId()
+                            + "', contingency '" + lfContingency.getId() + "', operator strategy '" + lfOperatorStrategy.getIndexedOperatorStrategy().value().getId()
+                            + "'");
                 }
             }
             enabledBuses.addAll(networkActivations.getEnabledNetwork().getBuses());
