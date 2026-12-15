@@ -440,6 +440,48 @@ class AcSensitivityAnalysisActionsTest extends AbstractSensitivityAnalysisTest {
                 result.getFunctionReferenceValue(reconnectState, "FFR1AA1  FFR5AA1  1", SensitivityFunctionType.BRANCH_CURRENT_1), LoadFlowAssert.DELTA_I);
     }
 
+    /**
+     * With the DC values voltage initializer, an operator strategy of the pre-contingency state which reconnects a bus
+     * out of the main component is initialized by a DC load flow, on a network which already has its AC equation
+     * system: the equations and the terms the DC equation system sets on the buses and on the branches must be set
+     * back to the AC ones (the active power of the slack bus and the flows were read in the DC equation system).
+     */
+    @Test
+    void testIsolatedBusReconnectionWithDcValuesVoltageInit() {
+        Network network = Network.read(new ResourceDataSource("TestCase16Nodes", new ResourceSet("/", "TestCase16Nodes.uct")));
+        // FFR5AA1, with its load and its generator, is out of the main component: FFR1AA1  FFR5AA1  1 is already open
+        network.getLine("FFR3AA1  FFR5AA1  1").disconnect();
+        network.getLine("BBE1AA1  FFR5AA1  1").disconnect();
+        network.getLine("BBE4AA1  FFR5AA1  1").disconnect();
+
+        Network refNetwork = NetworkSerDe.copy(network);
+        refNetwork.getLine("FFR1AA1  FFR5AA1  1").connect();
+        runAcLf(refNetwork);
+
+        SensitivityAnalysisParameters sensiParameters = createParameters(false)
+                .setOperatorStrategiesCalculationMode(SensitivityOperatorStrategiesCalculationMode.CONTINGENCIES_AND_OPERATOR_STRATEGIES);
+        sensiParameters.getLoadFlowParameters().setVoltageInitMode(LoadFlowParameters.VoltageInitMode.DC_VALUES);
+
+        List<SensitivityFactor> factors = createFactorMatrix(List.of(network.getGenerator("FFR1AA1 _generator")),
+                network.getBranchStream().toList());
+        List<Contingency> contingencies = List.of(new Contingency("co1_fr2_fr3_1", new BranchContingency("FFR2AA1  FFR3AA1  1")));
+        OperatorStrategy reconnect = new OperatorStrategy("reconnect", ContingencyContext.all(), new TrueCondition(), List.of("Close FR1 FR5"));
+        List<Action> actions = List.of(new TerminalsConnectionAction("Close FR1 FR5", "FFR1AA1  FFR5AA1  1", false));
+        SensitivityAnalysisResult result = sensiRunner.run(network, factors, new SensitivityAnalysisRunParameters()
+                .setContingencies(contingencies)
+                .setParameters(sensiParameters)
+                .setOperatorStrategies(List.of(reconnect))
+                .setActions(actions));
+
+        var reconnectState = new SensitivityState(null, "reconnect");
+        assertSame(SensitivityAnalysisResult.Status.SUCCESS, result.getStateStatus(reconnectState));
+        assertSame(SensitivityAnalysisResult.Status.SUCCESS, result.getStateStatus(new SensitivityState("co1_fr2_fr3_1", "reconnect")));
+        for (String branchId : List.of("FFR1AA1  FFR5AA1  1", "FFR1AA1  FFR3AA1  1", "FFR2AA1  DDE3AA1  1")) {
+            assertEquals(refNetwork.getBranch(branchId).getTerminal1().getP(),
+                    result.getFunctionReferenceValue(reconnectState, branchId, SensitivityFunctionType.BRANCH_ACTIVE_POWER_1), LoadFlowAssert.DELTA_POWER);
+        }
+    }
+
     @Test
     void test2LinesReconnection() {
         Network network = Network.read(new ResourceDataSource("3Nodes1LineOpen", new ResourceSet("/", "3Nodes1LineOpen.uct")));

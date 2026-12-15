@@ -18,8 +18,10 @@ import com.powsybl.openloadflow.network.*;
 import com.powsybl.openloadflow.network.util.VoltageInitializer;
 import com.powsybl.openloadflow.util.Reports;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 /**
  * @author Geoffroy Jamgotchian {@literal <geoffroy.jamgotchian at rte-france.com>}
@@ -51,6 +53,33 @@ public class DcValueVoltageInitializer implements VoltageInitializer {
         this.dcApproximationType = Objects.requireNonNull(dcApproximationType);
         this.matrixFactory = Objects.requireNonNull(matrixFactory);
         this.maxOuterLoopIterations = maxOuterLoopIterations;
+    }
+
+    private static <T> void addRestorer(List<Runnable> restorers, T value, Consumer<T> setter) {
+        if (value != null) {
+            restorers.add(() -> setter.accept(value));
+        }
+    }
+
+    private static List<Runnable> saveEvaluables(LfNetwork network) {
+        List<Runnable> restorers = new ArrayList<>();
+        for (LfBus bus : network.getBuses()) {
+            addRestorer(restorers, bus.getP(), bus::setP);
+        }
+        for (LfBranch branch : network.getBranches()) {
+            addRestorer(restorers, branch.getA1(), branch::setA1);
+            addRestorer(restorers, branch.getP1(), branch::setP1);
+            addRestorer(restorers, branch.getClosedP1(), branch::setClosedP1);
+            addRestorer(restorers, branch.getP2(), branch::setP2);
+            addRestorer(restorers, branch.getClosedP2(), branch::setClosedP2);
+            addRestorer(restorers, branch.getI1(), branch::setI1);
+            addRestorer(restorers, branch.getI2(), branch::setI2);
+        }
+        for (LfHvdc hvdc : network.getHvdcs()) {
+            addRestorer(restorers, hvdc.getP1(), hvdc::setP1);
+            addRestorer(restorers, hvdc.getP2(), hvdc::setP2);
+        }
+        return restorers;
     }
 
     @Override
@@ -85,11 +114,18 @@ public class DcValueVoltageInitializer implements VoltageInitializer {
                 .setSlackDistributionFailureBehavior(OpenLoadFlowParameters.SlackDistributionFailureBehavior.LEAVE_ON_SLACK_BUS)
                 .setMaxOuterLoopIterations(maxOuterLoopIterations);
 
+        // the DC equation system created here sets its own equations and terms on the buses, the branches and the HVDC
+        // lines: when an AC equation system already exists on this network (a load flow run again on the same
+        // context, in a sensitivity analysis for instance), its ones are set back, otherwise the AC calculation would
+        // read the active power of the slack bus and the flows of the branches in this DC equation system
+        List<Runnable> evaluableRestorers = saveEvaluables(network);
         try (DcLoadFlowContext context = new DcLoadFlowContext(network, parameters)) {
             DcLoadFlowEngine engine = new DcLoadFlowEngine(context);
             if (!engine.run().isSuccess()) {
                 throw new PowsyblException("DC loadflow failed, impossible to initialize voltage angle from DC values");
             }
+        } finally {
+            evaluableRestorers.forEach(Runnable::run);
         }
 
         if (busStates != null) {
