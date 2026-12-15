@@ -38,6 +38,7 @@ import com.powsybl.openloadflow.network.impl.PropagatedContingencyCreationParame
 import com.powsybl.openloadflow.network.util.ActivePowerDistribution;
 import com.powsybl.openloadflow.network.util.ParticipatingElement;
 import com.powsybl.openloadflow.network.util.PreviousValueVoltageInitializer;
+import com.powsybl.openloadflow.network.util.VoltageInitializer;
 import com.powsybl.openloadflow.sensi.mt.BufferedFactorReader;
 import com.powsybl.openloadflow.sensi.mt.SequentialSensitivityResultWriter;
 import com.powsybl.openloadflow.util.Derivable;
@@ -898,10 +899,21 @@ public class AcSensitivityAnalysis extends AbstractSensitivityAnalysis<AcVariabl
             if (parameters.getOperatorStrategiesCalculationMode() != SensitivityOperatorStrategiesCalculationMode.NONE) {
                 List<Indexed<OperatorStrategy>> preContingencyOperatorStrategies = operatorStrategiesByContingencyId.getOrDefault(null, Collections.emptyList());
                 if (!preContingencyOperatorStrategies.isEmpty()) {
+                    // as the contingencies do, the operator strategies of the pre-contingency state restart from the
+                    // base case voltages, whatever the voltage initializer of the base case is: restarting from
+                    // scratch (from DC values for instance) is slower, and the outer loops (the slack distribution
+                    // in particular) would not restart from the base case state.
+                    // A bus which is out of the main component in the base case has no voltage to restart from: a
+                    // strategy which reconnects such a bus is initialized as the base case is.
+                    VoltageInitializer baseCaseVoltageInitializer = context.getParameters().getVoltageInitializer();
+                    VoltageInitializer previousValueVoltageInitializer = new PreviousValueVoltageInitializer();
                     for (Indexed<OperatorStrategy> operatorStrategy : preContingencyOperatorStrategies) {
                         LOGGER.info("Simulate operator strategy '{}'", operatorStrategy.value().getId());
                         LfOperatorStrategy lfOperatorStrategy = LfOperatorStrategy.create(operatorStrategy, lfActionById);
                         LfNetworkChange lfNetworkChange = new LfNetworkChange(lfNetwork, null, null, lfOperatorStrategy);
+                        boolean reconnectsBusWithoutVoltage = lfNetworkChange.getEnabledNetwork().getBuses().stream()
+                                .anyMatch(bus -> Double.isNaN(bus.getV()));
+                        context.getParameters().setVoltageInitializer(reconnectsBusWithoutVoltage ? baseCaseVoltageInitializer : previousValueVoltageInitializer);
                         processNetworkChange(lfParameters, contingencylfParametersExt, acParameters, resultWriter, variablesTargetVoltageInfo, null, lfNetworkChange, networkReportNode,
                                 lfNetwork, allFactorHolder, factorGroups, context, networkState, factorsStates);
                     }

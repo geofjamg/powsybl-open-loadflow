@@ -284,6 +284,48 @@ class AcSensitivityAnalysisActionsTest extends AbstractSensitivityAnalysisTest {
         assertEquals(607.681d, result.getFunctionReferenceValue(openCState, "L2", SensitivityFunctionType.BRANCH_ACTIVE_POWER_1), LoadFlowAssert.DELTA_POWER);
     }
 
+    /**
+     * The operator strategies of the pre-contingency state restart from the voltages of the base case, as the
+     * contingencies do, whatever the voltage initializer of the base case is. With DC values, the load flow of the
+     * strategy used to restart from a DC load flow: the slack was not distributed again (603.77 MW on L2 instead of
+     * 607.68 MW here) and the outer loops did not converge on a real case.
+     */
+    @Test
+    void testPreventiveActionWithDcValuesVoltageInit() {
+        Network network = NodeBreakerNetworkFactory.create();
+
+        SensitivityAnalysisParameters sensiParameters = createParameters(false, "VL1_0", true)
+                .setOperatorStrategiesCalculationMode(SensitivityOperatorStrategiesCalculationMode.CONTINGENCIES_AND_OPERATOR_STRATEGIES);
+        sensiParameters.getLoadFlowParameters().setVoltageInitMode(LoadFlowParameters.VoltageInitMode.DC_VALUES);
+
+        List<SensitivityFactor> factors = createFactorMatrix(List.of(network.getGenerator("G")),
+                network.getBranchStream().toList());
+
+        // the operator strategy is to open breaker C
+        OperatorStrategy osOpenC = new OperatorStrategy("open C", ContingencyContext.none(), new TrueCondition(), List.of("open C"));
+        List<Action> actions = List.of(new SwitchAction("open C", "C", true));
+        SensitivityAnalysisResult result = sensiRunner.run(network, factors, new SensitivityAnalysisRunParameters()
+                .setParameters(sensiParameters)
+                .setOperatorStrategies(List.of(osOpenC))
+                .setActions(actions));
+
+        var openCState = new SensitivityState(null, "open C");
+        assertSame(SensitivityAnalysisResult.Status.SUCCESS, result.getStateStatus(openCState));
+
+        // same reference flows as with the default voltage initializer (see testPreventiveAction)
+        assertEquals(301.884d, result.getFunctionReferenceValue(SensitivityState.PRE_CONTINGENCY, "L1", SensitivityFunctionType.BRANCH_ACTIVE_POWER_1), LoadFlowAssert.DELTA_POWER);
+        assertEquals(301.884d, result.getFunctionReferenceValue(SensitivityState.PRE_CONTINGENCY, "L2", SensitivityFunctionType.BRANCH_ACTIVE_POWER_1), LoadFlowAssert.DELTA_POWER);
+        assertEquals(0.099, result.getFunctionReferenceValue(openCState, "L1", SensitivityFunctionType.BRANCH_ACTIVE_POWER_1), LoadFlowAssert.DELTA_POWER);
+        assertEquals(607.681d, result.getFunctionReferenceValue(openCState, "L2", SensitivityFunctionType.BRANCH_ACTIVE_POWER_1), LoadFlowAssert.DELTA_POWER);
+
+        // and same reference flows as when the breaker is opened in the network
+        network.getSwitch("C").setOpen(true);
+        SensitivityAnalysisResult appliedResult = sensiRunner.run(network, factors, new SensitivityAnalysisRunParameters()
+                .setParameters(createParameters(false, "VL1_0", true)));
+        assertEquals(appliedResult.getFunctionReferenceValue(SensitivityState.PRE_CONTINGENCY, "L2", SensitivityFunctionType.BRANCH_ACTIVE_POWER_1),
+                result.getFunctionReferenceValue(openCState, "L2", SensitivityFunctionType.BRANCH_ACTIVE_POWER_1), LoadFlowAssert.DELTA_POWER);
+    }
+
     @Test
     void testIsolatedBusReconnection() {
         Network network = NodeBreakerNetworkFactory.create();
