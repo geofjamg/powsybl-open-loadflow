@@ -410,6 +410,36 @@ class AcSensitivityAnalysisActionsTest extends AbstractSensitivityAnalysisTest {
         }
     }
 
+    /**
+     * The current of a line which is open in the base case and closed by an operator strategy: its equation term,
+     * which belongs to no equation, is activated with the line.
+     */
+    @Test
+    void testCurrentOfALineReconnectedByAnOperatorStrategy() {
+        Network network = Network.read(new ResourceDataSource("TestCase16Nodes", new ResourceSet("/", "TestCase16Nodes.uct")));
+
+        Network refNetwork = NetworkSerDe.copy(network);
+        refNetwork.getLine("FFR1AA1  FFR5AA1  1").connect();
+        runAcLf(refNetwork);
+
+        SensitivityAnalysisParameters sensiParameters = createParameters(false)
+                .setOperatorStrategiesCalculationMode(SensitivityOperatorStrategiesCalculationMode.CONTINGENCIES_AND_OPERATOR_STRATEGIES);
+
+        List<SensitivityFactor> factors = List.of(new SensitivityFactor(SensitivityFunctionType.BRANCH_CURRENT_1,
+                "FFR1AA1  FFR5AA1  1", SensitivityVariableType.TRANSFORMER_PHASE, "FFR2AA1  FFR4AA1  1", false, ContingencyContext.all()));
+        OperatorStrategy reconnect = new OperatorStrategy("reconnect", ContingencyContext.none(), new TrueCondition(), List.of("Close FR1 FR5"));
+        List<Action> actions = List.of(new TerminalsConnectionAction("Close FR1 FR5", "FFR1AA1  FFR5AA1  1", false));
+        SensitivityAnalysisResult result = sensiRunner.run(network, factors, new SensitivityAnalysisRunParameters()
+                .setParameters(sensiParameters)
+                .setOperatorStrategies(List.of(reconnect))
+                .setActions(actions));
+
+        var reconnectState = new SensitivityState(null, "reconnect");
+        assertSame(SensitivityAnalysisResult.Status.SUCCESS, result.getStateStatus(reconnectState));
+        assertEquals(refNetwork.getLine("FFR1AA1  FFR5AA1  1").getTerminal1().getI(),
+                result.getFunctionReferenceValue(reconnectState, "FFR1AA1  FFR5AA1  1", SensitivityFunctionType.BRANCH_CURRENT_1), LoadFlowAssert.DELTA_I);
+    }
+
     @Test
     void test2LinesReconnection() {
         Network network = Network.read(new ResourceDataSource("3Nodes1LineOpen", new ResourceSet("/", "3Nodes1LineOpen.uct")));

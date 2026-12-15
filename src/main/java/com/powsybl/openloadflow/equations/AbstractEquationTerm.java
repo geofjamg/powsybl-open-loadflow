@@ -58,8 +58,11 @@ public abstract class AbstractEquationTerm<V extends Enum<V> & Quantity, E exten
     public void setActive(boolean active) {
         if (this.active != active) {
             this.active = active;
-            equation.getEquationSystem().notifyEquationTermChange(self, active ? EquationTermEventType.EQUATION_TERM_ACTIVATED
-                                                                               : EquationTermEventType.EQUATION_TERM_DEACTIVATED);
+            // a term which is only attached to the equation system (the current of a branch for instance) has no equation
+            if (equation != null) {
+                equation.getEquationSystem().notifyEquationTermChange(self, active ? EquationTermEventType.EQUATION_TERM_ACTIVATED
+                                                                                   : EquationTermEventType.EQUATION_TERM_DEACTIVATED);
+            }
         }
     }
 

@@ -9,11 +9,13 @@ package com.powsybl.openloadflow.ac.equations;
 
 import com.powsybl.iidm.network.TwoSides;
 import com.powsybl.openloadflow.equations.EquationSystem;
+import com.powsybl.openloadflow.equations.EquationTerm;
 import com.powsybl.openloadflow.lf.AbstractEquationSystemUpdater;
 import com.powsybl.openloadflow.network.*;
 import com.powsybl.openloadflow.util.Evaluable;
 import com.powsybl.openloadflow.util.EvaluableConstants;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 
@@ -114,6 +116,12 @@ public class AcEquationSystemUpdater extends AbstractEquationSystemUpdater<AcVar
             case BRANCH:
                 LfBranch branch = (LfBranch) element;
                 AcEquationSystemCreator.updateBranchEquations(branch);
+                // the current terms belong to no equation, so they are not updated with the equations of the branch
+                for (Evaluable i : Arrays.asList(branch.getClosedI1(), branch.getOpenI1(), branch.getClosedI2(), branch.getOpenI2())) {
+                    if (i instanceof EquationTerm<?, ?> term) {
+                        term.setActive(!disabled);
+                    }
+                }
                 branch.getVoltageControl().ifPresent(vc -> updateVoltageControls(vc.getControlledBus()));
                 branch.getPhaseControl().ifPresent(phaseControl -> AcEquationSystemCreator.updateTransformerPhaseControlEquations(phaseControl, equationSystem));
                 branch.getGeneratorReactivePowerControl()
