@@ -198,7 +198,8 @@ public class AcSensitivityAnalysis extends AbstractSensitivityAnalysis<AcVariabl
                                                            Map<LfBus, Double> participationByBus,
                                                            LoadFlowParameters lfParameters, OpenLoadFlowParameters lfParametersExt,
                                                            SensitivityResultWriter resultWriter,
-                                                           boolean hasTransformerBusTargetVoltage) {
+                                                           boolean hasTransformerBusTargetVoltage,
+                                                           VoltageInitializer baseCaseVoltageInitializer) {
         if (lfParameters.isDistributedSlack() && Math.abs(lfNetworkChange.getActivePowerLoss()) > 0) {
             ActivePowerDistribution activePowerDistribution = ActivePowerDistribution.create(lfParameters.getBalanceType(),
                     lfParametersExt.isLoadPowerFactorConstant(), lfParametersExt.isUseActiveLimits());
@@ -208,7 +209,7 @@ public class AcSensitivityAnalysis extends AbstractSensitivityAnalysis<AcVariabl
         int contingencyIndex = lfNetworkChange.getContingencyIndex();
         int operatorStrategyIndex = lfNetworkChange.getOperatorStrategyIndex();
 
-        if (!runLoadFlow(context, false)) {
+        if (!runLoadFlowFromBaseCaseVoltages(context, baseCaseVoltageInitializer)) {
             // write contingency status
             resultWriter.writeStateStatus(contingencyIndex, operatorStrategyIndex, SensitivityAnalysisResult.Status.FAILURE);
             return;
@@ -622,6 +623,34 @@ public class AcSensitivityAnalysis extends AbstractSensitivityAnalysis<AcVariabl
         }
     }
 
+    /**
+     * The load flow of a contingency or of an operator strategy restarts from the base case voltages, whatever the
+     * voltage initializer of the base case is: restarting from scratch (from DC values for instance) is slower, and
+     * the outer loops (the slack distribution in particular) would not restart from the base case state. A bus which
+     * is out of the main component in the base case and which is reconnected by an operator strategy after a
+     * contingency has no voltage to restart from: it gets a default one.
+     * <p>
+     * When the load flow does not converge from the base case voltages (many phase tap changers moved by a strategy,
+     * for instance), it is run a second time, initialized as the base case is.
+     */
+    private static boolean runLoadFlowFromBaseCaseVoltages(AcLoadFlowContext context, VoltageInitializer baseCaseVoltageInitializer) {
+        if (runLoadFlow(context, false)) {
+            return true;
+        }
+        if (baseCaseVoltageInitializer instanceof PreviousValueVoltageInitializer
+                || context.getParameters().getVoltageInitializer() == baseCaseVoltageInitializer) {
+            return false;
+        }
+        LOGGER.info("Load flow run again with the voltage initializer of the base case");
+        VoltageInitializer previousValueVoltageInitializer = context.getParameters().getVoltageInitializer();
+        context.getParameters().setVoltageInitializer(baseCaseVoltageInitializer);
+        try {
+            return runLoadFlow(context, false);
+        } finally {
+            context.getParameters().setVoltageInitializer(previousValueVoltageInitializer);
+        }
+    }
+
     private static boolean runLoadFlow(AcLoadFlowContext context, boolean isRunningBaseSituation) {
         AcLoadFlowResult result = new AcloadFlowEngine(context)
                 .run();
@@ -896,17 +925,20 @@ public class AcSensitivityAnalysis extends AbstractSensitivityAnalysis<AcVariabl
 
             NetworkState networkState = NetworkState.save(lfNetwork);
 
+            // we always restart from base case voltages for contingency and operator strategy simulation
+            VoltageInitializer baseCaseVoltageInitializer = context.getParameters().getVoltageInitializer();
+            context.getParameters().setVoltageInitializer(new PreviousValueVoltageInitializer(true));
+
             if (parameters.getOperatorStrategiesCalculationMode() != SensitivityOperatorStrategiesCalculationMode.NONE) {
                 List<Indexed<OperatorStrategy>> preContingencyOperatorStrategies = operatorStrategiesByContingencyId.getOrDefault(null, Collections.emptyList());
                 if (!preContingencyOperatorStrategies.isEmpty()) {
                     // as the contingencies do, the operator strategies of the pre-contingency state restart from the
-                    // base case voltages, whatever the voltage initializer of the base case is: restarting from
-                    // scratch (from DC values for instance) is slower, and the outer loops (the slack distribution
-                    // in particular) would not restart from the base case state.
+                    // base case voltages, whatever the voltage initializer of the base case is: see
+                    // runLoadFlowFromBaseCaseVoltages.
                     // A bus which is out of the main component in the base case has no voltage to restart from: a
-                    // strategy which reconnects such a bus is initialized as the base case is.
-                    VoltageInitializer baseCaseVoltageInitializer = context.getParameters().getVoltageInitializer();
-                    VoltageInitializer previousValueVoltageInitializer = new PreviousValueVoltageInitializer();
+                    // strategy of the pre-contingency state which reconnects such a bus is initialized as the base
+                    // case is.
+                    VoltageInitializer previousValueVoltageInitializer = context.getParameters().getVoltageInitializer();
                     for (Indexed<OperatorStrategy> operatorStrategy : preContingencyOperatorStrategies) {
                         LOGGER.info("Simulate operator strategy '{}'", operatorStrategy.value().getId());
                         LfOperatorStrategy lfOperatorStrategy = LfOperatorStrategy.create(operatorStrategy, lfActionById);
@@ -915,13 +947,11 @@ public class AcSensitivityAnalysis extends AbstractSensitivityAnalysis<AcVariabl
                                 .anyMatch(bus -> Double.isNaN(bus.getV()));
                         context.getParameters().setVoltageInitializer(reconnectsBusWithoutVoltage ? baseCaseVoltageInitializer : previousValueVoltageInitializer);
                         processNetworkChange(lfParameters, contingencylfParametersExt, acParameters, resultWriter, variablesTargetVoltageInfo, null, lfNetworkChange, networkReportNode,
-                                lfNetwork, allFactorHolder, factorGroups, context, networkState, factorsStates);
+                                lfNetwork, allFactorHolder, factorGroups, context, networkState, factorsStates, baseCaseVoltageInitializer);
                     }
+                    context.getParameters().setVoltageInitializer(previousValueVoltageInitializer);
                 }
             }
-
-            // we always restart from base case voltages for contingency simulation
-            context.getParameters().setVoltageInitializer(new PreviousValueVoltageInitializer());
 
             propagatedContingencies.forEach(propagatedContingency -> {
                 if (Thread.currentThread().isInterrupted()) {
@@ -929,7 +959,7 @@ public class AcSensitivityAnalysis extends AbstractSensitivityAnalysis<AcVariabl
                 }
                 computeLfContingency(acParameters, lfParameters, resultWriter, variablesTargetVoltageInfo, propagatedContingency,
                         lfNetwork, contingencylfParametersExt, networkReportNode, allFactorHolder, factorGroups, context, networkState,
-                        factorsStates, operatorStrategiesByContingencyId, lfActionById);
+                        factorsStates, operatorStrategiesByContingencyId, lfActionById, baseCaseVoltageInitializer);
             });
         }
     }
@@ -941,13 +971,13 @@ public class AcSensitivityAnalysis extends AbstractSensitivityAnalysis<AcVariabl
                                       SensitivityFactorGroupList<AcVariableType, AcEquationType> factorGroups, AcLoadFlowContext context,
                                       NetworkState networkState, DenseMatrix factorsStates,
                                       Map<String, List<Indexed<OperatorStrategy>>> operatorStrategiesByContingencyId,
-                                      Map<String, LfAction> lfActionById) {
+                                      Map<String, LfAction> lfActionById, VoltageInitializer baseCaseVoltageInitializer) {
         LfContingency lfContingency = propagatedContingency.toLfContingency(lfNetwork).orElse(null);
         if (parameters.getOperatorStrategiesCalculationMode() != SensitivityOperatorStrategiesCalculationMode.ONLY_OPERATOR_STRATEGIES) {
             LOGGER.info("Simulate contingency '{}'", propagatedContingency.getContingency().getId());
             LfNetworkChange lfNetworkChange = new LfNetworkChange(lfNetwork, propagatedContingency, lfContingency, null);
             processNetworkChange(lfParameters, contingencylfParametersExt, acParameters, resultWriter, variablesTargetVoltageInfo, propagatedContingency, lfNetworkChange, networkReportNode,
-                    lfNetwork, allFactorHolder, factorGroups, context, networkState, factorsStates);
+                    lfNetwork, allFactorHolder, factorGroups, context, networkState, factorsStates, baseCaseVoltageInitializer);
         }
 
         if (parameters.getOperatorStrategiesCalculationMode() != SensitivityOperatorStrategiesCalculationMode.NONE) {
@@ -959,7 +989,7 @@ public class AcSensitivityAnalysis extends AbstractSensitivityAnalysis<AcVariabl
                 LfOperatorStrategy lfOperatorStrategy = LfOperatorStrategy.create(operatorStrategy, lfActionById);
                 LfNetworkChange lfNetworkChange = new LfNetworkChange(lfNetwork, propagatedContingency, lfContingency, lfOperatorStrategy);
                 processNetworkChange(lfParameters, contingencylfParametersExt, acParameters, resultWriter, variablesTargetVoltageInfo, propagatedContingency, lfNetworkChange, networkReportNode,
-                        lfNetwork, allFactorHolder, factorGroups, context, networkState, factorsStates);
+                        lfNetwork, allFactorHolder, factorGroups, context, networkState, factorsStates, baseCaseVoltageInitializer);
             }
         }
     }
@@ -968,7 +998,8 @@ public class AcSensitivityAnalysis extends AbstractSensitivityAnalysis<AcVariabl
                                       SensitivityResultWriter resultWriter, VariablesTargetVoltageInfo variablesTargetVoltageInfo,
                                       PropagatedContingency propagatedContingency, LfNetworkChange lfNetworkChange, ReportNode networkReportNode, LfNetwork lfNetwork,
                                       SensitivityFactorHolder<AcVariableType, AcEquationType> validFactorHolder, SensitivityFactorGroupList<AcVariableType, AcEquationType> factorGroups,
-                                      AcLoadFlowContext context, NetworkState networkState, DenseMatrix factorsStates) {
+                                      AcLoadFlowContext context, NetworkState networkState, DenseMatrix factorsStates,
+                                      VoltageInitializer baseCaseVoltageInitializer) {
         if (lfNetworkChange.hasImpact()) {
             ReportNode postContSimReportNode = Reports.createPostContingencySimulation(networkReportNode, lfNetworkChange.getContingencyId());
             lfNetwork.setReportNode(postContSimReportNode);
@@ -1014,7 +1045,8 @@ public class AcSensitivityAnalysis extends AbstractSensitivityAnalysis<AcVariabl
                 postContingencySlackParticipationByBus = Collections.singletonMap(lfNetwork.getSynchronousNetworks().getFirst().getSlackBuses().getFirst(), -1d);
             }
             calculatePostContingencySensitivityValues(contingencyFactors, lfNetworkChange, lfNetwork, context, factorGroups, postContingencySlackParticipationByBus,
-                    lfParameters, contingencylfParametersExt, resultWriter, variablesTargetVoltageInfo.hasTransformerTargetVoltage());
+                    lfParameters, contingencylfParametersExt, resultWriter, variablesTargetVoltageInfo.hasTransformerTargetVoltage(),
+                    baseCaseVoltageInitializer);
 
             if (hasChanged) {
                 rescaleGlsk(factorGroups, Collections.emptySet());
