@@ -16,7 +16,9 @@ import com.powsybl.openloadflow.dc.DcLoadFlowParameters;
 import com.powsybl.openloadflow.dc.equations.AbstractClosedBranchDcFlowEquationTerm;
 import com.powsybl.openloadflow.dc.equations.DcEquationSystemCreationParameters;
 import com.powsybl.openloadflow.dc.equations.DcEquationType;
+import com.powsybl.openloadflow.dc.equations.DcVariableType;
 import com.powsybl.openloadflow.equations.Equation;
+import com.powsybl.openloadflow.equations.Variable;
 import com.powsybl.openloadflow.network.*;
 import com.powsybl.openloadflow.network.action.AbstractLfBranchAction;
 import com.powsybl.openloadflow.network.action.AbstractLfTapChangerAction;
@@ -228,9 +230,19 @@ public class WoodburyEngine {
      * Returns the value of the right-hand side member, associated with the linear system to be solved in order to compute
      * the flow transfer factors.
      */
-    private double getAlphaRhsValue(DenseMatrix states, ComputedElement element, int columnState) {
+    private double getAlphaRhsValue(DenseMatrix states, ComputedElement element, int columnState, boolean factorStates) {
         double newAlpha = 0;
-        if (element instanceof ComputedTapPositionChangeElement computedTapPositionChangeElement) {
+        if (factorStates) {
+            // a factor state is the variation of the angles for a variation of the variable of the factor: the phase
+            // shift of the element does not vary, unless it is the variable of the factor. In this case, its variation
+            // is in the state.
+            if (element instanceof ComputedTapPositionChangeElement tapPositionChangeElement) {
+                Variable<DcVariableType> a1Var = tapPositionChangeElement.getLfBranchEquation().getA1Var();
+                if (a1Var != null && a1Var.getRow() != -1) {
+                    newAlpha = states.get(a1Var.getRow(), columnState);
+                }
+            }
+        } else if (element instanceof ComputedTapPositionChangeElement computedTapPositionChangeElement) {
             TapPositionChange tapPositionChange = computedTapPositionChangeElement.getTapPositionChange();
             PiModel newPiModel = tapPositionChange.getNewPiModel();
             newAlpha = newPiModel.getA1();
@@ -302,13 +314,17 @@ public class WoodburyEngine {
      * Compute the flow transfer factors needed to calculate the post-contingency state values.
      */
     private void setAlphas(DenseMatrix states, int columnState) {
+        setAlphas(states, columnState, false);
+    }
+
+    private void setAlphas(DenseMatrix states, int columnState, boolean factorStates) {
         if (contingencyElements.size() + actionElements.size() == 1) {
             ComputedElement element = actionElements.isEmpty() ? contingencyElements.iterator().next()
                     : actionElements.iterator().next();
 
             // we solve a*alpha = b
             double a = getAlphaMatrixValue(element, element, true);
-            double b = getAlphaRhsValue(states, element, columnState);
+            double b = getAlphaRhsValue(states, element, columnState, factorStates);
             element.setAlphaForWoodburyComputation(b / a);
         } else {
             // set local indexes of computed elements to use them in small matrix computation
@@ -323,7 +339,7 @@ public class WoodburyEngine {
 
             for (ComputedElement rowElement : allElements) {
                 int i = rowElement.getLocalIndex();
-                rhs.set(i, 0, getAlphaRhsValue(states, rowElement, columnState));
+                rhs.set(i, 0, getAlphaRhsValue(states, rowElement, columnState, factorStates));
                 for (ComputedElement columnElement : allElements) {
                     int j = columnElement.getLocalIndex();
                     matrix.set(i, j, getAlphaMatrixValue(rowElement, columnElement, i == j));
@@ -359,9 +375,22 @@ public class WoodburyEngine {
      * Calculate post-contingency and post-actions states values by modifying pre-contingency states values, using some flow transfer factors (alphas).
      */
     public void toPostContingencyAndOperatorStrategyStates(DenseMatrix preContingencyStates) {
+        toPostContingencyAndOperatorStrategyStates(preContingencyStates, false);
+    }
+
+    /**
+     * Same as {@link #toPostContingencyAndOperatorStrategyStates(DenseMatrix)} for factor states (variation of the
+     * angles for a variation of the variable of a sensitivity factor): the new phase shift of a tap position action is
+     * part of the flow states only.
+     */
+    public void toPostContingencyAndOperatorStrategyFactorStates(DenseMatrix preContingencyFactorStates) {
+        toPostContingencyAndOperatorStrategyStates(preContingencyFactorStates, true);
+    }
+
+    private void toPostContingencyAndOperatorStrategyStates(DenseMatrix preContingencyStates, boolean factorStates) {
         Objects.requireNonNull(preContingencyStates);
         for (int columnIndex = 0; columnIndex < preContingencyStates.getColumnCount(); columnIndex++) {
-            setAlphas(preContingencyStates, columnIndex);
+            setAlphas(preContingencyStates, columnIndex, factorStates);
             for (int rowIndex = 0; rowIndex < preContingencyStates.getRowCount(); rowIndex++) {
                 double postContingencyAndOperatorStrategyValue = preContingencyStates.get(rowIndex, columnIndex);
                 postContingencyAndOperatorStrategyValue = addToPostContingencyAndOperatorStrategyValue(postContingencyAndOperatorStrategyValue, rowIndex);

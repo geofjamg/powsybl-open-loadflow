@@ -1636,4 +1636,43 @@ class DcSensitivityAnalysisActionsTest extends AbstractSensitivityAnalysisTest {
             }
         });
     }
+
+    @Test
+    void testPhaseSensitivityAfterPhaseShifterPositionOperatorStrategy() {
+        Network network = MetrixTutorialSixBusesFactory.create();
+        // the reactance of the transformer depends on the tap position
+        network.getTwoWindingsTransformer("NE_NO_1").getPhaseTapChanger().getStep(1).setX(20);
+        runDcLf(network);
+
+        SensitivityAnalysisParameters sensiParameters = createParameters(true)
+                .setOperatorStrategiesCalculationMode(SensitivityOperatorStrategiesCalculationMode.CONTINGENCIES_AND_OPERATOR_STRATEGIES);
+        List<SensitivityFactor> factors = network.getBranchStream()
+                .map(branch -> new SensitivityFactor(SensitivityFunctionType.BRANCH_ACTIVE_POWER_1, branch.getId(),
+                        SensitivityVariableType.TRANSFORMER_PHASE, "NE_NO_1", false, ContingencyContext.none()))
+                .toList();
+        List<Action> actions = List.of(new PhaseTapChangerTapPositionAction("pstChange", "NE_NO_1", false, 1));
+        List<OperatorStrategy> operatorStrategies = List.of(new OperatorStrategy("strategyPstChange",
+                ContingencyContext.none(), new TrueCondition(), List.of("pstChange")));
+
+        SensitivityAnalysisResult result = sensiRunner.run(network, factors, new SensitivityAnalysisRunParameters()
+                .setParameters(sensiParameters)
+                .setOperatorStrategies(operatorStrategies)
+                .setActions(actions));
+
+        // the reference: the tap position is changed in the network
+        network.getTwoWindingsTransformer("NE_NO_1").getPhaseTapChanger().setTapPosition(1);
+        SensitivityAnalysisResult refResult = sensiRunner.run(network, factors,
+                new SensitivityAnalysisRunParameters().setParameters(createParameters(true)));
+
+        var opStratState = new SensitivityState(null, "strategyPstChange");
+        for (Branch<?> branch : network.getBranches()) {
+            assertEquals(refResult.getFunctionReferenceValue(SensitivityState.PRE_CONTINGENCY, branch.getId(), SensitivityFunctionType.BRANCH_ACTIVE_POWER_1),
+                    result.getFunctionReferenceValue(opStratState, branch.getId(), SensitivityFunctionType.BRANCH_ACTIVE_POWER_1),
+                    LoadFlowAssert.DELTA_POWER, branch.getId());
+            // the new phase shift of the action moves the flows, not their sensitivity to a phase shift
+            assertEquals(refResult.getSensitivityValue(SensitivityState.PRE_CONTINGENCY, "NE_NO_1", branch.getId(), SensitivityFunctionType.BRANCH_ACTIVE_POWER_1, SensitivityVariableType.TRANSFORMER_PHASE),
+                    result.getSensitivityValue(opStratState, "NE_NO_1", branch.getId(), SensitivityFunctionType.BRANCH_ACTIVE_POWER_1, SensitivityVariableType.TRANSFORMER_PHASE),
+                    LoadFlowAssert.DELTA_POWER, branch.getId());
+        }
+    }
 }

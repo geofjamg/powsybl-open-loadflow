@@ -22,6 +22,7 @@ import com.powsybl.openloadflow.OpenLoadFlowParameters;
 import com.powsybl.openloadflow.dc.DcLoadFlowContext;
 import com.powsybl.openloadflow.dc.DcLoadFlowEngine;
 import com.powsybl.openloadflow.dc.DcLoadFlowParameters;
+import com.powsybl.openloadflow.dc.equations.AbstractClosedBranchDcFlowEquationTerm;
 import com.powsybl.openloadflow.dc.equations.DcEquationSystemCreationParameters;
 import com.powsybl.openloadflow.dc.equations.DcEquationType;
 import com.powsybl.openloadflow.dc.equations.DcVariableType;
@@ -407,7 +408,8 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
      */
     private void createBranchSensitivityValue(LfSensitivityFactor<DcVariableType, DcEquationType> factor, SensitivityFactorGroup<DcVariableType, DcEquationType> factorGroup,
                                               DenseMatrix flowStates, DenseMatrix factorStates, PropagatedContingency contingency, LfOperatorStrategy operatorStrategy,
-                                              SensitivityResultWriter resultWriter, DisabledNetwork disabledNetwork) {
+                                              SensitivityResultWriter resultWriter, DisabledNetwork disabledNetwork,
+                                              DcEquationSystemCreationParameters creationParameters) {
         Pair<Optional<Double>, Optional<Double>> predefinedResults = getPredefinedResults(factor, disabledNetwork, contingency);
         Optional<Double> sensitivityValuePredefinedResult = predefinedResults.getLeft();
         Optional<Double> functionPredefinedResults = predefinedResults.getRight();
@@ -415,12 +417,14 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
         double functionValue = functionPredefinedResults.orElse(0d);
         Derivable<DcVariableType> p1 = factor.getFunctionEquationTerm();
 
+        double powerChangeRatio = getFunctionPowerChangeRatio(factor, operatorStrategy, creationParameters);
+
         if (functionPredefinedResults.isEmpty()) {
-            functionValue = p1.calculateSensi(flowStates, 0);
+            functionValue = p1.calculateSensi(flowStates, 0) * powerChangeRatio;
         }
 
         if (sensitivityValuePredefinedResult.isEmpty()) {
-            sensitivityValue = p1.calculateSensi(factorStates, factorGroup.getIndex());
+            sensitivityValue = p1.calculateSensi(factorStates, factorGroup.getIndex()) * powerChangeRatio;
         }
 
         functionValue = fixZeroFunctionReference(contingency, functionValue);
@@ -430,6 +434,29 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
             resultWriter.writeSensitivityValue(factor.getIndex(), contingency != null ? contingency.getIndex() : -1, operatorStrategy != null ? operatorStrategy.getIndex() : -1,
                     unscaledSensi, unscaleFunction(factor, functionValue));
         }
+    }
+
+    /**
+     * The equation term of a branch function is the one of the base case. When a tap position action of the operator
+     * strategy changes the reactance (or the ratio) of this branch, the angles of the states are the right ones, but
+     * the term still converts them to a flow with the power of the previous tap position.
+     */
+    private static double getFunctionPowerChangeRatio(LfSensitivityFactor<DcVariableType, DcEquationType> factor, LfOperatorStrategy operatorStrategy,
+                                                      DcEquationSystemCreationParameters creationParameters) {
+        double ratio = 1;
+        if (operatorStrategy != null && factor.getFunctionElement() instanceof LfBranch functionBranch) {
+            for (LfAction action : operatorStrategy.getActions()) {
+                if (action.isValid() && action instanceof AbstractLfTapChangerAction<?> tapChangerAction
+                        && tapChangerAction.getChange().getBranch() == functionBranch) {
+                    double oldPower = AbstractClosedBranchDcFlowEquationTerm.computePower(creationParameters.isUseTransformerRatio(),
+                            creationParameters.getDcApproximationType(), functionBranch.getPiModel());
+                    double newPower = AbstractClosedBranchDcFlowEquationTerm.computePower(creationParameters.isUseTransformerRatio(),
+                            creationParameters.getDcApproximationType(), tapChangerAction.getChange().getNewPiModel());
+                    ratio = newPower / oldPower;
+                }
+            }
+        }
+        return ratio;
     }
 
     /**
@@ -468,13 +495,14 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
      * Create branch flow and sensitivity values from a pre-contingency state or a post-contingency state.
      */
     private void calculateSensitivityValues(List<LfSensitivityFactor<DcVariableType, DcEquationType>> lfFactors, DenseMatrix factorStates, DenseMatrix flowStates,
-                                            PropagatedContingency contingency, LfOperatorStrategy operatorStrategy, SensitivityResultWriter resultWriter, DisabledNetwork disabledNetwork) {
+                                            PropagatedContingency contingency, LfOperatorStrategy operatorStrategy, SensitivityResultWriter resultWriter, DisabledNetwork disabledNetwork,
+                                            DcEquationSystemCreationParameters creationParameters) {
         if (lfFactors.isEmpty()) {
             return;
         }
 
         lfFactors.stream().filter(factor -> factor.getStatus() == LfSensitivityFactor.Status.VALID_ONLY_FOR_FUNCTION)
-                .forEach(factor -> createBranchSensitivityValue(factor, null, flowStates, factorStates, contingency, operatorStrategy, resultWriter, disabledNetwork));
+                .forEach(factor -> createBranchSensitivityValue(factor, null, flowStates, factorStates, contingency, operatorStrategy, resultWriter, disabledNetwork, creationParameters));
 
         Map<SensitivityFactorGroup<DcVariableType, DcEquationType>, List<LfSensitivityFactor<DcVariableType, DcEquationType>>> factorsByGroup = lfFactors.stream()
                 .filter(factor -> factor.getStatus() == LfSensitivityFactor.Status.VALID)
@@ -483,7 +511,7 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
             SensitivityFactorGroup<DcVariableType, DcEquationType> factorGroup = e.getKey();
             List<LfSensitivityFactor<DcVariableType, DcEquationType>> factorsForThisGroup = e.getValue();
             for (LfSensitivityFactor<DcVariableType, DcEquationType> factor : factorsForThisGroup) {
-                createBranchSensitivityValue(factor, factorGroup, flowStates, factorStates, contingency, operatorStrategy, resultWriter, disabledNetwork);
+                createBranchSensitivityValue(factor, factorGroup, flowStates, factorStates, contingency, operatorStrategy, resultWriter, disabledNetwork, creationParameters);
             }
         }
     }
@@ -660,8 +688,9 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
             }
 
             engine.toPostContingencyAndOperatorStrategyStates(newFlowStates);
-            engine.toPostContingencyAndOperatorStrategyStates(newFactorStates);
-            calculateSensitivityValues(factors, newFactorStates, newFlowStates, contingency, operatorStrategy, resultWriter, disabledNetwork);
+            engine.toPostContingencyAndOperatorStrategyFactorStates(newFactorStates);
+            calculateSensitivityValues(factors, newFactorStates, newFlowStates, contingency, operatorStrategy, resultWriter, disabledNetwork,
+                    loadFlowContext.getParameters().getEquationSystemCreationParameters());
             // write contingency status
             if (contingency.hasNoImpact()) {
                 resultWriter.writeStateStatus(contingency.getIndex(), operatorStrategyIndex, SensitivityAnalysisResult.Status.NO_IMPACT);
@@ -715,8 +744,9 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
             DenseMatrix newFlowStates = calculateFlowStates(loadFlowContext, newParticipatingElements, flowStatesDisabledNetwork, actions, reportNode, false);
 
             engine.toPostContingencyAndOperatorStrategyStates(newFlowStates);
-            engine.toPostContingencyAndOperatorStrategyStates(newFactorStates);
-            calculateSensitivityValues(factors, newFactorStates, newFlowStates, contingency, operatorStrategy, resultWriter, disabledNetwork);
+            engine.toPostContingencyAndOperatorStrategyFactorStates(newFactorStates);
+            calculateSensitivityValues(factors, newFactorStates, newFlowStates, contingency, operatorStrategy, resultWriter, disabledNetwork,
+                    loadFlowContext.getParameters().getEquationSystemCreationParameters());
 
             networkState.restore();
         }
@@ -1319,7 +1349,8 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
             Set<LfBranch> permanentDisabledBranches = permanentContingencyBranchIds.stream()
                     .map(lfNetwork::getBranchById).filter(Objects::nonNull).collect(Collectors.toSet());
             DisabledNetwork baseDisabledNetwork = new DisabledNetwork(permanentlyIsolatedBuses, permanentDisabledBranches, permanentlyLostHvdcs);
-            calculateSensitivityValues(validFactorHolder.getFactorsForBaseNetwork(), permanentFactorStates, permanentFlowStates, null, null, resultWriter, baseDisabledNetwork);
+            calculateSensitivityValues(validFactorHolder.getFactorsForBaseNetwork(), permanentFactorStates, permanentFlowStates, null, null, resultWriter, baseDisabledNetwork,
+                    loadFlowContext.getParameters().getEquationSystemCreationParameters());
         }
 
         if (parameters.getOperatorStrategiesCalculationMode() != SensitivityOperatorStrategiesCalculationMode.ONLY_OPERATOR_STRATEGIES) {

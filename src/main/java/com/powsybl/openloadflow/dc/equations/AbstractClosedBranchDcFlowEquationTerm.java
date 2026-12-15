@@ -83,6 +83,13 @@ public abstract class AbstractClosedBranchDcFlowEquationTerm extends AbstractEle
         return b * (useTransformerRatio ? piModel.getR1() * R2 : 1);
     }
 
+    /**
+     * The phase shift variable of the branch, null if the phase shift is not a variable of the equation system.
+     */
+    public Variable<DcVariableType> getA1Var() {
+        return a1Var;
+    }
+
     public Variable<DcVariableType> getPh1Var() {
         return ph1Var;
     }
