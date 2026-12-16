@@ -119,6 +119,10 @@ public class DcValueVoltageInitializer implements VoltageInitializer {
         // context, in a sensitivity analysis for instance), its ones are set back, otherwise the AC calculation would
         // read the active power of the slack bus and the flows of the branches in this DC equation system
         List<Runnable> evaluableRestorers = saveEvaluables(network);
+        // the DC equation system also registers a listener on the network, which nothing removes: it would keep this
+        // equation system alive, and updated, as long as the network is (one more for each initialization when the
+        // load flow is run again and again on the same network, in a sensitivity analysis for instance)
+        int listenerCount = network.getListeners().size();
         try (DcLoadFlowContext context = new DcLoadFlowContext(network, parameters)) {
             DcLoadFlowEngine engine = new DcLoadFlowEngine(context);
             if (!engine.run().isSuccess()) {
@@ -126,6 +130,10 @@ public class DcValueVoltageInitializer implements VoltageInitializer {
             }
         } finally {
             evaluableRestorers.forEach(Runnable::run);
+            List<LfNetworkListener> listeners = network.getListeners();
+            if (listeners.size() > listenerCount) {
+                listeners.subList(listenerCount, listeners.size()).clear();
+            }
         }
 
         if (busStates != null) {

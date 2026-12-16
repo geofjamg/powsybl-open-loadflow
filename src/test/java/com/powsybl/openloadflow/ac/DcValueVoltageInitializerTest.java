@@ -75,6 +75,25 @@ class DcValueVoltageInitializerTest {
     }
 
     @Test
+    void testNoListenerIsLeftOnTheNetwork() {
+        // the initializer is run again and again on the same network by a sensitivity analysis: its DC equation
+        // system must not stay registered on the network
+        LfNetwork lfNetwork = LfNetwork.load(network, new LfNetworkLoaderImpl(), slackBusSelector).get(0);
+        VoltageInitializer initializer = new DcValueVoltageInitializer(lfNetworkParameters,
+                false,
+                LoadFlowParameters.BalanceType.PROPORTIONAL_TO_GENERATION_P_MAX,
+                true,
+                DcApproximationType.IGNORE_R,
+                commonTestConfig.matrixFactory(),
+                1);
+        int listenerCount = lfNetwork.getListeners().size();
+        initializer.prepare(lfNetwork, ReportNode.NO_OP);
+        initializer.prepare(lfNetwork, ReportNode.NO_OP);
+        assertEquals(listenerCount, lfNetwork.getListeners().size());
+        assertBusVoltage(lfNetwork, initializer, "b2_vl_0", -0.025);
+    }
+
+    @Test
     void testFourBusNetworkReferencePriority() {
         ReferencePriority.set(network.getGenerator("g4"), 1);
         lfNetworkParameters.setReferenceBusSelector(new ReferenceBusGeneratorPrioritySelector());
