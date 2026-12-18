@@ -196,7 +196,8 @@ public final class ConnectivityBreakAnalysis {
                                                          List<ConnectivityAnalysisResult> nonBreakingConnectivityAnalysisResults,
                                                          List<PropagatedContingency> potentiallyBreakingConnectivityContingencies) {
         for (PropagatedContingency contingency : contingencies) {
-            if (isConnectivityPotentiallyModifiedByContingencyAndOperatorStrategy(lfNetwork, new States(contingencyStates, DenseMatrix.EMPTY, hvdcElements, permanentElements), contingency, contingencyElementByBranch,
+            States states = new States(contingencyStates, DenseMatrix.EMPTY, hvdcElements, permanentElements);
+            if (isConnectivityPotentiallyModifiedByContingencyAndOperatorStrategy(lfNetwork, states, contingency, contingencyElementByBranch,
                     Collections.emptyList(), Collections.emptyMap())) { // connectivity broken
                 potentiallyBreakingConnectivityContingencies.add(contingency);
             } else {

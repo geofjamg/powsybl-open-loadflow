@@ -906,7 +906,8 @@ class DcSensitivityAnalysisActionsTest extends AbstractSensitivityAnalysisTest {
         List<OperatorStrategy> operatorStrategies = List.of(
                 new OperatorStrategy("strategyGeneration", ContingencyContext.all(), new TrueCondition(), List.of("generation300")),
                 new OperatorStrategy("strategyGenerations", ContingencyContext.all(), new TrueCondition(), List.of("generation300", "generationPlus50", "otherGenerationMinus80")),
-                new OperatorStrategy("strategyGenerationsTap30AndOpenLine", ContingencyContext.all(), new TrueCondition(), List.of("generationPlus50", "otherGenerationMinus80", "pstTap30", "openLine")),
+                new OperatorStrategy("strategyGenerationsTap30AndOpenLine", ContingencyContext.all(), new TrueCondition(),
+                        List.of("generationPlus50", "otherGenerationMinus80", "pstTap30", "openLine")),
                 new OperatorStrategy("strategyTap1", ContingencyContext.all(), new TrueCondition(), List.of("pstTap1")),
                 new OperatorStrategy("strategyTap30", ContingencyContext.all(), new TrueCondition(), List.of("pstTap30")),
                 new OperatorStrategy("strategyTap30AndOpenLine", ContingencyContext.all(), new TrueCondition(), List.of("pstTap30", "openLine")),
@@ -1670,7 +1671,8 @@ class DcSensitivityAnalysisActionsTest extends AbstractSensitivityAnalysisTest {
                     result.getFunctionReferenceValue(opStratState, branch.getId(), SensitivityFunctionType.BRANCH_ACTIVE_POWER_1),
                     LoadFlowAssert.DELTA_POWER, branch.getId());
             // the new phase shift of the action moves the flows, not their sensitivity to a phase shift
-            assertEquals(refResult.getSensitivityValue(SensitivityState.PRE_CONTINGENCY, "NE_NO_1", branch.getId(), SensitivityFunctionType.BRANCH_ACTIVE_POWER_1, SensitivityVariableType.TRANSFORMER_PHASE),
+            assertEquals(refResult.getSensitivityValue(SensitivityState.PRE_CONTINGENCY, "NE_NO_1", branch.getId(),
+                            SensitivityFunctionType.BRANCH_ACTIVE_POWER_1, SensitivityVariableType.TRANSFORMER_PHASE),
                     result.getSensitivityValue(opStratState, "NE_NO_1", branch.getId(), SensitivityFunctionType.BRANCH_ACTIVE_POWER_1, SensitivityVariableType.TRANSFORMER_PHASE),
                     LoadFlowAssert.DELTA_POWER, branch.getId());
         }

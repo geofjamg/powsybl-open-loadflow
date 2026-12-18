@@ -8,10 +8,10 @@
 package com.powsybl.openloadflow;
 
 import com.powsybl.commons.extensions.Extension;
-import com.powsybl.iidm.network.util.HypotheticalTopology;
 import com.powsybl.iidm.network.*;
 import com.powsybl.iidm.network.extensions.*;
 import com.powsybl.iidm.network.regulation.RegulationMode;
+import com.powsybl.iidm.network.util.HypotheticalTopology;
 import com.powsybl.loadflow.LoadFlowParameters;
 import com.powsybl.openloadflow.ac.AcLoadFlowContext;
 import com.powsybl.openloadflow.ac.AcLoadFlowResult;

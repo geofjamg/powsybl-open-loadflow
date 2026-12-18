@@ -241,6 +241,7 @@ public final class Networks {
         // the topology is the one of the LF networks of this thread until the list is closed
         HypotheticalTopology previousTopology = HYPOTHETICAL_TOPOLOGY.get();
         HYPOTHETICAL_TOPOLOGY.set(topology);
+        boolean loaded = false;
         try {
             // save IDs before restoreInitialTopology mutates the set
             List<String> permanentContingencyBranchIds = keepForPermanentContingency
@@ -255,10 +256,14 @@ public final class Networks {
                     restoreInitialTopology(lfNetwork, closedBranchesOrSwitches, networkParameters);
                 }
             }
-            return new LfNetworkList(lfNetworks, new HypotheticalTopologyCleaner(topology, previousTopology), permanentContingencyBranchIds);
-        } catch (RuntimeException e) {
-            restoreTopology(topology, previousTopology);
-            throw e;
+            LfNetworkList lfNetworkList = new LfNetworkList(lfNetworks, new HypotheticalTopologyCleaner(topology, previousTopology), permanentContingencyBranchIds);
+            loaded = true;
+            return lfNetworkList;
+        } finally {
+            // if the loading failed, nobody will close the list
+            if (!loaded) {
+                restoreTopology(topology, previousTopology);
+            }
         }
     }
 
