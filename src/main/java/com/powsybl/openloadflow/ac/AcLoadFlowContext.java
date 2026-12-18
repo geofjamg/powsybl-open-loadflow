@@ -47,7 +47,8 @@ public class AcLoadFlowContext extends AbstractLoadFlowContext<AcVariableType, A
         if (equationSystem == null) {
             var creator = parameters.isAsymmetrical() ? new AsymmetricalAcEquationSystemCreator(network, parameters.getEquationSystemCreationParameters())
                                                       : createAcEquationSystemCreator();
-            equationSystem = creator.create();
+            equationSystem = creator.create(false);
+            registerEquationSystemUpdaters(creator.createUpdaters(equationSystem));
         }
         return equationSystem;
     }

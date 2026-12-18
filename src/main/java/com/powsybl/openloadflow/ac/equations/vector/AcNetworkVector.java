@@ -59,6 +59,14 @@ public class AcNetworkVector extends AbstractLfNetworkListener
         // listen for branch disabling status update
         network.addListener(this);
 
+        startListeningToEquationSystem();
+    }
+
+    /**
+     * Same as {@link #startListening()}, without listening to the network: this object has to be registered on the
+     * network, and removed from it, by whoever uses the equation system.
+     */
+    public void startListeningToEquationSystem() {
         // update vectorized variables and then listen for variables change in equation system
         updateVariables();
         equationSystem.getIndex().addListener(this);

@@ -19,11 +19,8 @@ import com.powsybl.openloadflow.network.util.VoltageInitializer;
 import com.powsybl.openloadflow.util.Reports;
 
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Objects;
-import java.util.Set;
 import java.util.function.Consumer;
 
 /**
@@ -122,11 +119,6 @@ public class DcValueVoltageInitializer implements VoltageInitializer {
         // context, in a sensitivity analysis for instance), its ones are set back, otherwise the AC calculation would
         // read the active power of the slack bus and the flows of the branches in this DC equation system
         List<Runnable> evaluableRestorers = saveEvaluables(network);
-        // the DC equation system also registers a listener on the network, which nothing removes: it would keep this
-        // equation system alive, and updated, as long as the network is (one more for each initialization when the
-        // load flow is run again and again on the same network, in a sensitivity analysis for instance)
-        Set<LfNetworkListener> listenersBefore = Collections.newSetFromMap(new IdentityHashMap<>());
-        listenersBefore.addAll(network.getListeners());
         try (DcLoadFlowContext context = new DcLoadFlowContext(network, parameters)) {
             DcLoadFlowEngine engine = new DcLoadFlowEngine(context);
             if (!engine.run().isSuccess()) {
@@ -134,10 +126,6 @@ public class DcValueVoltageInitializer implements VoltageInitializer {
             }
         } finally {
             evaluableRestorers.forEach(Runnable::run);
-            // the listeners which were not there before are the ones registered by this DC calculation
-            List.copyOf(network.getListeners()).stream()
-                    .filter(listener -> !listenersBefore.contains(listener))
-                    .forEach(network::removeListener);
         }
 
         if (busStates != null) {

@@ -11,6 +11,9 @@ import com.powsybl.openloadflow.ac.equations.*;
 import com.powsybl.openloadflow.equations.*;
 import com.powsybl.openloadflow.network.*;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * @author Geoffroy Jamgotchian <geoffroy.jamgotchian at rte-france.com>
  */
@@ -54,7 +57,8 @@ public class AcVectorizedEquationSystemCreator extends AcEquationSystemCreator {
             new ClosedBranchSide2ReactiveFlowEquationTermArrayEvaluator(networkVector.getBranchVector(), networkVector.getBusVector(), equationSystem.getVariableSet()));
         qArray.addTermArray(closedQ2Array);
 
-        networkVector.startListening();
+        // the network vector listens to the network with the other updaters of the equation system, see createUpdaters
+        networkVector.startListeningToEquationSystem();
 
         super.create(equationSystem);
 
@@ -62,6 +66,15 @@ public class AcVectorizedEquationSystemCreator extends AcEquationSystemCreator {
         closedP2Array.compress();
         closedQ1Array.compress();
         closedQ2Array.compress();
+    }
+
+    @Override
+    public List<LfNetworkListener> createUpdaters(EquationSystem<AcVariableType, AcEquationType> equationSystem) {
+        // the network vector first: it listens for branch disabling status update
+        List<LfNetworkListener> updaters = new ArrayList<>();
+        updaters.add(networkVector);
+        updaters.addAll(super.createUpdaters(equationSystem));
+        return updaters;
     }
 
     @Override

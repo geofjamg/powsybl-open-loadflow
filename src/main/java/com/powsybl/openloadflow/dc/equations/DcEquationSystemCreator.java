@@ -15,6 +15,7 @@ import com.powsybl.openloadflow.lf.AbstractEquationSystemUpdater;
 import com.powsybl.openloadflow.network.*;
 import com.powsybl.openloadflow.util.EvaluableConstants;
 
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -179,9 +180,18 @@ public class DcEquationSystemCreator {
         EquationSystemPostProcessor.findAll().forEach(pp -> pp.onCreate(equationSystem));
 
         if (withListener) {
-            network.addListener(LfNetworkListenerTracer.trace(new DcEquationSystemUpdater(equationSystem)));
+            createUpdaters(equationSystem).forEach(network::addListener);
         }
 
         return equationSystem;
+    }
+
+    /**
+     * The listeners which keep the equation system up to date when the network changes, in the order they have to
+     * be registered. Whoever registers them on the network has to remove them when the equation system is no longer
+     * used.
+     */
+    public List<LfNetworkListener> createUpdaters(EquationSystem<DcVariableType, DcEquationType> equationSystem) {
+        return List.of(LfNetworkListenerTracer.trace(new DcEquationSystemUpdater(equationSystem)));
     }
 }

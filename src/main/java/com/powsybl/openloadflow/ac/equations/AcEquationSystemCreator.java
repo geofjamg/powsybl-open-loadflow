@@ -1299,13 +1299,31 @@ public class AcEquationSystemCreator {
         createVoltageControlEquations(equationSystem);
 
         EquationSystemPostProcessor.findAll().forEach(pp -> pp.onCreate(equationSystem));
-
-        network.addListener(LfNetworkListenerTracer.trace(new AcEquationSystemUpdater(equationSystem, creationParameters)));
     }
 
     public EquationSystem<AcVariableType, AcEquationType> create() {
+        return create(true);
+    }
+
+    /**
+     * @param withListener whether the listener which keeps the equation system up to date is registered on the
+     *                     network, where it stays; otherwise see {@link #createUpdaters}
+     */
+    public EquationSystem<AcVariableType, AcEquationType> create(boolean withListener) {
         EquationSystem<AcVariableType, AcEquationType> equationSystem = new EquationSystem<>(AcEquationType.class, network);
         create(equationSystem);
+        if (withListener) {
+            createUpdaters(equationSystem).forEach(network::addListener);
+        }
         return equationSystem;
+    }
+
+    /**
+     * The listeners which keep the equation system up to date when the network changes, in the order they have to
+     * be registered. Whoever registers them on the network has to remove them when the equation system is no longer
+     * used.
+     */
+    public List<LfNetworkListener> createUpdaters(EquationSystem<AcVariableType, AcEquationType> equationSystem) {
+        return List.of(LfNetworkListenerTracer.trace(new AcEquationSystemUpdater(equationSystem, creationParameters)));
     }
 }

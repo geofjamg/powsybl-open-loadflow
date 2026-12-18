@@ -45,8 +45,11 @@ public class DcLoadFlowContext extends AbstractLoadFlowContext<DcVariableType, D
     @Override
     public EquationSystem<DcVariableType, DcEquationType> getEquationSystem() {
         if (equationSystem == null) {
-            equationSystem = new DcEquationSystemCreator(network, parameters.getEquationSystemCreationParameters())
-                    .create(withEquationSystemListener);
+            DcEquationSystemCreator creator = new DcEquationSystemCreator(network, parameters.getEquationSystemCreationParameters());
+            equationSystem = creator.create(false);
+            if (withEquationSystemListener) {
+                registerEquationSystemUpdaters(creator.createUpdaters(equationSystem));
+            }
         }
         return equationSystem;
     }
