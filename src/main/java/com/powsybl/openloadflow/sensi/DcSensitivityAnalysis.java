@@ -286,6 +286,14 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
             double[] targetVector = baseInjectionsData != null && disabledNetwork.getHvdcs().isEmpty()
                     ? baseInjectionsData.computeTargetVector(loadFlowContext.getNetwork(), disabledNetwork.getBuses())
                     : null;
+            // when it is distributed on generators (or not distributed), from a picture of the injections of the base network
+            DcGenerationSlackDistribution slackDistribution = targetVector == null
+                    ? getGenerationSlackDistribution(loadFlowContext, participatingElements, Collections.emptyList(), Collections.emptyList())
+                    : null;
+            if (slackDistribution != null) {
+                targetVector = slackDistribution.computeTargetVector(loadFlowContext.getNetwork(), disabledNetwork.getBuses());
+                WoodburyEngine.removeLostHvdcInjections(loadFlowContext, disabledNetwork, targetVector);
+            }
             if (targetVector == null) {
                 DisabledNetwork disabledNetworkWithoutBranches = new DisabledNetwork(disabledNetwork.getBuses(), Collections.emptySet(), disabledNetwork.getHvdcs());
                 targetVector = computeTargetVector(loadFlowContext, participatingElements, disabledNetworkWithoutBranches, Collections.emptyList());
