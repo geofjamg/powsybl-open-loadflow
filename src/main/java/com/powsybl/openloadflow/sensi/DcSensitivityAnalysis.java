@@ -33,6 +33,7 @@ import com.powsybl.openloadflow.dc.fastdc.ComputedSwitchBranchElement;
 import com.powsybl.openloadflow.dc.fastdc.ConnectivityBreakAnalysis;
 import com.powsybl.openloadflow.dc.fastdc.WoodburyEngine;
 import com.powsybl.openloadflow.equations.Equation;
+import com.powsybl.openloadflow.equations.Variable;
 import com.powsybl.openloadflow.graph.GraphConnectivityFactory;
 import com.powsybl.openloadflow.network.*;
 import com.powsybl.openloadflow.network.action.*;
@@ -137,6 +138,11 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
      * To compare, in tests, with the flow states computed by a load flow for each state.
      */
     static boolean flowStatesSuperposition = true;
+
+    /**
+     * To compare, in tests, with the states updated on all their rows.
+     */
+    static boolean functionRowsOnly = true;
 
     // only valid for one LF network: reset at the beginning of its analysis
     private final Map<ReferenceFlowStatesKey, ReferenceFlowStates> referenceFlowStatesCache = new LinkedHashMap<>(16, 0.75f, true) {
@@ -569,6 +575,40 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
     }
 
     /**
+     * The rows of the states which are read to calculate the functions of the given factors: the angles at both sides of
+     * the branches (and their phase shift), far fewer than the buses of the network. Null if the rows of a function are
+     * not known: all of them are needed then.
+     */
+    private static int[] getFunctionRows(List<LfSensitivityFactor<DcVariableType, DcEquationType>> factors) {
+        if (!functionRowsOnly) {
+            return null;
+        }
+        BitSet rows = new BitSet();
+        Derivable<DcVariableType> previousTerm = null;
+        for (LfSensitivityFactor<DcVariableType, DcEquationType> factor : factors) {
+            if (factor.getStatus() != LfSensitivityFactor.Status.VALID && factor.getStatus() != LfSensitivityFactor.Status.VALID_ONLY_FOR_FUNCTION) {
+                continue;
+            }
+            Derivable<DcVariableType> term = factor.getFunctionEquationTerm();
+            if (term == previousTerm) {
+                // the factors of a function follow each other most of the time
+                continue;
+            }
+            previousTerm = term;
+            if (!(term instanceof AbstractClosedBranchDcFlowEquationTerm branchTerm)) {
+                return null;
+            }
+            for (Variable<DcVariableType> variable : branchTerm.getVariables()) {
+                if (variable.getRow() < 0) {
+                    return null;
+                }
+                rows.set(variable.getRow());
+            }
+        }
+        return rows.stream().toArray();
+    }
+
+    /**
      * Calculate sensitivity values for a contingency.
      * In case of connectivity break, a pre-computation has been done in {@link #processContingencyAndOperatorStrategy}
      * to get a first version of the new participating elements, that can be overridden in this method, and to indicate
@@ -739,8 +779,9 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
                 newFlowStates = calculateFlowStates(loadFlowContext, stateParticipatingElements, flowStatesDisabledNetwork, actions, reportNode, true);
             }
 
-            engine.toPostContingencyAndOperatorStrategyStates(newFlowStates);
-            engine.toPostContingencyAndOperatorStrategyFactorStates(newFactorStates);
+            int[] functionRows = getFunctionRows(factors);
+            engine.toPostContingencyAndOperatorStrategyStates(newFlowStates, functionRows);
+            engine.toPostContingencyAndOperatorStrategyFactorStates(newFactorStates, functionRows);
             calculateSensitivityValues(factors, newFactorStates, newFlowStates, contingency, operatorStrategy, resultWriter, disabledNetwork,
                     loadFlowContext.getParameters().getEquationSystemCreationParameters());
             // write contingency status
@@ -795,8 +836,9 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
 
             DenseMatrix newFlowStates = calculateFlowStates(loadFlowContext, newParticipatingElements, flowStatesDisabledNetwork, actions, reportNode, false);
 
-            engine.toPostContingencyAndOperatorStrategyStates(newFlowStates);
-            engine.toPostContingencyAndOperatorStrategyFactorStates(newFactorStates);
+            int[] functionRows = getFunctionRows(factors);
+            engine.toPostContingencyAndOperatorStrategyStates(newFlowStates, functionRows);
+            engine.toPostContingencyAndOperatorStrategyFactorStates(newFactorStates, functionRows);
             calculateSensitivityValues(factors, newFactorStates, newFlowStates, contingency, operatorStrategy, resultWriter, disabledNetwork,
                     loadFlowContext.getParameters().getEquationSystemCreationParameters());
 

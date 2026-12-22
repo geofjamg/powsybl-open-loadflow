@@ -387,6 +387,40 @@ public class WoodburyEngine {
         toPostContingencyAndOperatorStrategyStates(preContingencyFactorStates, true);
     }
 
+    /**
+     * Same as {@link #toPostContingencyAndOperatorStrategyStates(DenseMatrix)}, for the given rows only (all of them if
+     * null): the other rows keep their pre-contingency values. When only the flows of a few branches are needed, it
+     * avoids updating the angles of the whole network.
+     */
+    public void toPostContingencyAndOperatorStrategyStates(DenseMatrix preContingencyStates, int[] rows) {
+        toPostContingencyAndOperatorStrategyStates(preContingencyStates, false, rows);
+    }
+
+    /**
+     * Same as {@link #toPostContingencyAndOperatorStrategyFactorStates(DenseMatrix)}, for the given rows only (all of
+     * them if null).
+     */
+    public void toPostContingencyAndOperatorStrategyFactorStates(DenseMatrix preContingencyFactorStates, int[] rows) {
+        toPostContingencyAndOperatorStrategyStates(preContingencyFactorStates, true, rows);
+    }
+
+    private void toPostContingencyAndOperatorStrategyStates(DenseMatrix preContingencyStates, boolean factorStates, int[] rows) {
+        if (rows == null) {
+            toPostContingencyAndOperatorStrategyStates(preContingencyStates, factorStates);
+            return;
+        }
+        Objects.requireNonNull(preContingencyStates);
+        for (int columnIndex = 0; columnIndex < preContingencyStates.getColumnCount(); columnIndex++) {
+            // the alphas of a column are computed from its pre-contingency values, before any of its rows is updated
+            setAlphas(preContingencyStates, columnIndex, factorStates);
+            for (int rowIndex : rows) {
+                double postContingencyAndOperatorStrategyValue = preContingencyStates.get(rowIndex, columnIndex);
+                postContingencyAndOperatorStrategyValue = addToPostContingencyAndOperatorStrategyValue(postContingencyAndOperatorStrategyValue, rowIndex);
+                preContingencyStates.set(rowIndex, columnIndex, postContingencyAndOperatorStrategyValue);
+            }
+        }
+    }
+
     private void toPostContingencyAndOperatorStrategyStates(DenseMatrix preContingencyStates, boolean factorStates) {
         Objects.requireNonNull(preContingencyStates);
         for (int columnIndex = 0; columnIndex < preContingencyStates.getColumnCount(); columnIndex++) {

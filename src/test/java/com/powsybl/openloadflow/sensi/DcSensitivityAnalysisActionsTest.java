@@ -1678,4 +1678,60 @@ class DcSensitivityAnalysisActionsTest extends AbstractSensitivityAnalysisTest {
                     LoadFlowAssert.DELTA_POWER, branch.getId());
         }
     }
+
+    /**
+     * The post-contingency states are only updated on the rows the functions of the factors read: same values as when
+     * all the rows are updated.
+     */
+    @Test
+    void testFunctionRowsOnly() {
+        Network network = MetrixTutorialSixBusesFactory.create();
+        runDcLf(network);
+
+        SensitivityAnalysisParameters sensiParameters = createParameters(true)
+                .setOperatorStrategiesCalculationMode(SensitivityOperatorStrategiesCalculationMode.CONTINGENCIES_AND_OPERATOR_STRATEGIES);
+        List<Contingency> contingencies = network.getBranchStream()
+                .map(branch -> new Contingency(branch.getId(), new BranchContingency(branch.getId())))
+                .toList();
+        // only some of the branches are monitored, among which the phase shifter
+        List<SensitivityFactor> factors = createFactorMatrix(
+                network.getGeneratorStream().toList(),
+                List.of(network.getBranch("NE_NO_1"), network.getBranch("S_SO_1"), network.getBranch("S_SO_2")));
+        List<Action> actions = List.of(new PhaseTapChangerTapPositionAction("pstTap30", "NE_NO_1", false, 30),
+                new TerminalsConnectionAction("openLine", "S_SO_2", true),
+                new GeneratorActionBuilder().withId("generationPlus50").withGeneratorId("SO_G1").withActivePowerRelativeValue(true).withActivePowerValue(50).build());
+        List<OperatorStrategy> operatorStrategies = List.of(
+                new OperatorStrategy("strategyTap30", ContingencyContext.all(), new TrueCondition(), List.of("pstTap30")),
+                new OperatorStrategy("strategyOpenLine", ContingencyContext.all(), new TrueCondition(), List.of("openLine")),
+                new OperatorStrategy("strategyAll", ContingencyContext.all(), new TrueCondition(), List.of("generationPlus50", "pstTap30", "openLine")));
+        SensitivityAnalysisRunParameters runParameters = new SensitivityAnalysisRunParameters()
+                .setContingencies(contingencies)
+                .setParameters(sensiParameters)
+                .setOperatorStrategies(operatorStrategies)
+                .setActions(actions);
+
+        SensitivityAnalysisResult result = sensiRunner.run(network, factors, runParameters);
+        SensitivityAnalysisResult expectedResult;
+        DcSensitivityAnalysis.functionRowsOnly = false;
+        try {
+            expectedResult = sensiRunner.run(network, factors, runParameters);
+        } finally {
+            DcSensitivityAnalysis.functionRowsOnly = true;
+        }
+
+        assertEquals(expectedResult.getValues().size(), result.getValues().size());
+        assertTrue(result.getValues().size() > factors.size() * contingencies.size());
+        boolean someNonZeroValues = false;
+        for (int i = 0; i < expectedResult.getValues().size(); i++) {
+            SensitivityValue expected = expectedResult.getValues().get(i);
+            SensitivityValue actual = result.getValues().get(i);
+            assertEquals(expected.getFactorIndex(), actual.getFactorIndex());
+            assertEquals(expected.getContingencyIndex(), actual.getContingencyIndex());
+            assertEquals(expected.getOperatorStrategyIndex(), actual.getOperatorStrategyIndex());
+            assertEquals(expected.getValue(), actual.getValue(), 0d);
+            assertEquals(expected.getFunctionReference(), actual.getFunctionReference(), 0d);
+            someNonZeroValues |= actual.getValue() != 0 && actual.getFunctionReference() != 0;
+        }
+        assertTrue(someNonZeroValues);
+    }
 }
