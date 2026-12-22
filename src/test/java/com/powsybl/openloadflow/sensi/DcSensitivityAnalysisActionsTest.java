@@ -13,6 +13,7 @@ import com.powsybl.contingency.Contingency;
 import com.powsybl.contingency.ContingencyContext;
 import com.powsybl.contingency.strategy.OperatorStrategy;
 import com.powsybl.contingency.strategy.condition.TrueCondition;
+import com.powsybl.ieeecdf.converter.IeeeCdfNetworkFactory;
 import com.powsybl.iidm.network.Branch;
 import com.powsybl.iidm.network.Identifiable;
 import com.powsybl.iidm.network.Network;
@@ -1733,5 +1734,86 @@ class DcSensitivityAnalysisActionsTest extends AbstractSensitivityAnalysisTest {
             someNonZeroValues |= actual.getValue() != 0 && actual.getFunctionReference() != 0;
         }
         assertTrue(someNonZeroValues);
+    }
+
+    /**
+     * When the slack is distributed on generators, the target vector of the states which lose buses is computed on a
+     * picture of the injections, without modifying the LF network: same values as when the slack is distributed on the
+     * LF network for each state, and as with a load flow for each state. Some generators reach their limits.
+     */
+    @ParameterizedTest
+    @EnumSource(value = LoadFlowParameters.BalanceType.class, names = {"PROPORTIONAL_TO_GENERATION_P", "PROPORTIONAL_TO_GENERATION_P_MAX"})
+    void testGenerationSlackDistributionOnArrays(LoadFlowParameters.BalanceType balanceType) {
+        Network network = IeeeCdfNetworkFactory.create14();
+        // narrow limits, for some generators to reach them when buses are lost
+        network.getGenerator("B1-G").setTargetP(150);
+        network.getGenerator("B2-G").setMaxP(45).setMinP(35);
+        network.getGenerator("B3-G").setMaxP(20).setTargetP(10);
+        network.getGenerator("B6-G").setMaxP(30).setTargetP(15);
+        network.getGenerator("B8-G").setMaxP(25).setTargetP(5);
+        runDcLf(network);
+
+        SensitivityAnalysisParameters sensiParameters = createParameters(true, "VL1_0", true)
+                .setOperatorStrategiesCalculationMode(SensitivityOperatorStrategiesCalculationMode.CONTINGENCIES_AND_OPERATOR_STRATEGIES);
+        sensiParameters.getLoadFlowParameters().setBalanceType(balanceType);
+
+        // the contingencies isolate a bus, with its load and its generator
+        List<Contingency> contingencies = List.of(
+                new Contingency("bus3", new BranchContingency("L2-3-1"), new BranchContingency("L3-4-1")),
+                new Contingency("bus2", new BranchContingency("L1-2-1"), new BranchContingency("L2-3-1"), new BranchContingency("L2-4-1"), new BranchContingency("L2-5-1")),
+                new Contingency("bus8", new BranchContingency("L7-8-1")),
+                new Contingency("bus12", new BranchContingency("L6-12-1"), new BranchContingency("L12-13-1")),
+                new Contingency("line", new BranchContingency("L4-5-1")));
+        List<SensitivityFactor> factors = createFactorMatrix(
+                List.of(network.getGenerator("B1-G"), network.getGenerator("B6-G")),
+                network.getBranchStream().toList());
+        List<Action> actions = List.of(
+                new GeneratorActionBuilder().withId("generationPlus20").withGeneratorId("B6-G").withActivePowerRelativeValue(true).withActivePowerValue(10).build(),
+                new GeneratorActionBuilder().withId("generationMinus30").withGeneratorId("B2-G").withActivePowerRelativeValue(true).withActivePowerValue(-8).build(),
+                new TerminalsConnectionAction("openLine", "L9-14-1", true));
+        List<OperatorStrategy> operatorStrategies = List.of(
+                new OperatorStrategy("strategyPlus", ContingencyContext.all(), new TrueCondition(), List.of("generationPlus20")),
+                new OperatorStrategy("strategyMinus", ContingencyContext.all(), new TrueCondition(), List.of("generationMinus30")),
+                new OperatorStrategy("strategyBothAndOpenLine", ContingencyContext.all(), new TrueCondition(), List.of("generationPlus20", "generationMinus30", "openLine")));
+        SensitivityAnalysisRunParameters runParameters = new SensitivityAnalysisRunParameters()
+                .setContingencies(contingencies)
+                .setParameters(sensiParameters)
+                .setOperatorStrategies(operatorStrategies)
+                .setActions(actions);
+
+        SensitivityAnalysisResult result = sensiRunner.run(network, factors, runParameters);
+        SensitivityAnalysisResult onNetworkResult;
+        DcSensitivityAnalysis.generationSlackDistributionOnArrays = false;
+        try {
+            onNetworkResult = sensiRunner.run(network, factors, runParameters);
+        } finally {
+            DcSensitivityAnalysis.generationSlackDistributionOnArrays = true;
+        }
+        SensitivityAnalysisResult loadFlowResult;
+        DcSensitivityAnalysis.flowStatesSuperposition = false;
+        try {
+            loadFlowResult = sensiRunner.run(network, factors, runParameters);
+        } finally {
+            DcSensitivityAnalysis.flowStatesSuperposition = true;
+        }
+
+        for (SensitivityAnalysisResult expectedResult : List.of(onNetworkResult, loadFlowResult)) {
+            assertEquals(expectedResult.getValues().size(), result.getValues().size());
+            for (int i = 0; i < expectedResult.getValues().size(); i++) {
+                SensitivityValue expected = expectedResult.getValues().get(i);
+                SensitivityValue actual = result.getValues().get(i);
+                assertEquals(expected.getFactorIndex(), actual.getFactorIndex());
+                assertEquals(expected.getContingencyIndex(), actual.getContingencyIndex());
+                assertEquals(expected.getOperatorStrategyIndex(), actual.getOperatorStrategyIndex());
+                assertEquals(expected.getValue(), actual.getValue(), 1e-9);
+                assertEquals(expected.getFunctionReference(), actual.getFunctionReference(), 1e-9);
+            }
+        }
+        // the flows of the states which lose a bus differ from one state to another
+        double flowBus3 = result.getFunctionReferenceValue(new SensitivityState("bus3", "strategyPlus"), "L1-2-1", SensitivityFunctionType.BRANCH_ACTIVE_POWER_1);
+        double flowBus2 = result.getFunctionReferenceValue(new SensitivityState("bus8", "strategyPlus"), "L1-2-1", SensitivityFunctionType.BRANCH_ACTIVE_POWER_1);
+        double flowBus3Minus = result.getFunctionReferenceValue(new SensitivityState("bus3", "strategyMinus"), "L1-2-1", SensitivityFunctionType.BRANCH_ACTIVE_POWER_1);
+        assertTrue(Math.abs(flowBus3 - flowBus2) > 1);
+        assertTrue(Math.abs(flowBus3 - flowBus3Minus) > 1);
     }
 }

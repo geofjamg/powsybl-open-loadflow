@@ -140,6 +140,11 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
     static boolean flowStatesSuperposition = true;
 
     /**
+     * To compare, in tests, with the slack distributed on the generators of the LF network for each state.
+     */
+    static boolean generationSlackDistributionOnArrays = true;
+
+    /**
      * To compare, in tests, with the states updated on all their rows.
      */
     static boolean functionRowsOnly = true;
@@ -157,6 +162,14 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
         @Override
         protected boolean removeEldestEntry(Map.Entry<InjectionActionsFlowStatesKey, ReferenceFlowStates> eldest) {
             return size() > REFERENCE_FLOW_STATES_CACHE_SIZE;
+        }
+    };
+
+    // only valid for one LF network: reset at the beginning of its analysis. By ids of the injection actions.
+    private final Map<List<String>, Optional<DcGenerationSlackDistribution>> generationSlackDistributions = new LinkedHashMap<>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<List<String>, Optional<DcGenerationSlackDistribution>> eldest) {
+            return size() > 16;
         }
     };
 
@@ -236,6 +249,7 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
     private void resetFlowStatesCaches() {
         referenceFlowStatesCache.clear();
         injectionActionsFlowStatesCache.clear();
+        generationSlackDistributions.clear();
         unitTargetStates.clear();
         baseInjectionsData = null;
         baseInjectionsDataToCreate = true;
@@ -340,7 +354,14 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
         ReferenceFlowStates reference = injectionActionsFlowStatesCache.get(key);
         if (reference == null) {
             DisabledNetwork disabledNetworkWithoutBranches = new DisabledNetwork(disabledNetwork.getBuses(), Collections.emptySet(), disabledNetwork.getHvdcs());
-            double[] targetVector = computeTargetVector(loadFlowContext, participatingElements, disabledNetworkWithoutBranches, injectionActions);
+            DcGenerationSlackDistribution slackDistribution = getGenerationSlackDistribution(loadFlowContext, participatingElements, injectionActions, injectionActionIds);
+            double[] targetVector;
+            if (slackDistribution != null) {
+                targetVector = slackDistribution.computeTargetVector(loadFlowContext.getNetwork(), disabledNetwork.getBuses());
+                WoodburyEngine.removeLostHvdcInjections(loadFlowContext, disabledNetworkWithoutBranches, targetVector);
+            } else {
+                targetVector = computeTargetVector(loadFlowContext, participatingElements, disabledNetworkWithoutBranches, injectionActions);
+            }
             double[] states = targetVector.clone();
             WoodburyEngine.solveDc(states, loadFlowContext, reportNode);
             reference = new ReferenceFlowStates(targetVector, states);
@@ -352,6 +373,28 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
             addStates(dx, phaseShiftTarget.getValue() - reference.targetVector[column], getUnitTargetStates(loadFlowContext, column, reportNode));
         }
         return new DenseMatrix(dx.length, 1, dx);
+    }
+
+    /**
+     * The picture of the injections of the LF network once the given injection actions are applied, to compute the target
+     * vector of the states which lose buses without modifying the LF network. Null if it cannot be used for this network.
+     */
+    private DcGenerationSlackDistribution getGenerationSlackDistribution(DcLoadFlowContext loadFlowContext, List<ParticipatingElement> participatingElements,
+                                                                         List<LfAction> injectionActions, List<String> injectionActionIds) {
+        if (!generationSlackDistributionOnArrays) {
+            return null;
+        }
+        Optional<DcGenerationSlackDistribution> slackDistribution = generationSlackDistributions.get(injectionActionIds);
+        if (slackDistribution == null) {
+            List<BusState> busStates = saveBusStates(loadFlowContext, participatingElements, injectionActions);
+            WoodburyEngine.applyInjectionActions(loadFlowContext, injectionActions);
+            slackDistribution = Optional.ofNullable(DcGenerationSlackDistribution.create(loadFlowContext));
+            if (!busStates.isEmpty()) {
+                ElementState.restore(busStates);
+            }
+            generationSlackDistributions.put(List.copyOf(injectionActionIds), slackDistribution);
+        }
+        return slackDistribution.orElse(null);
     }
 
     /**
@@ -439,9 +482,22 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
      */
     private static double[] computeTargetVector(DcLoadFlowContext loadFlowContext, List<ParticipatingElement> participatingElements,
                                                 DisabledNetwork disabledNetwork, List<LfAction> actions) {
+        List<BusState> busStates = saveBusStates(loadFlowContext, participatingElements, actions);
+
+        double[] targetVector = WoodburyEngine.computeTargetVector(loadFlowContext, disabledNetwork, actions);
+
+        if (!busStates.isEmpty()) {
+            ElementState.restore(busStates);
+        }
+        return targetVector;
+    }
+
+    /**
+     * The slack distribution mutates the participating buses, and the generator/load actions mutate their target P.
+     * Save those buses so the base network is restored for the next state.
+     */
+    private static List<BusState> saveBusStates(DcLoadFlowContext loadFlowContext, List<ParticipatingElement> participatingElements, List<LfAction> actions) {
         DcLoadFlowParameters parameters = loadFlowContext.getParameters();
-        // the slack distribution mutates the participating buses, and the generator/load actions mutate their target P.
-        // Save those buses so the base network is restored for the next state.
         Set<LfBus> busesToSave = new LinkedHashSet<>();
         if (parameters.isDistributedSlack()) {
             participatingElements.forEach(participatingElement -> busesToSave.add(participatingElement.getLfBus()));
@@ -450,14 +506,7 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
         actions.stream().filter(LfLoadAction.class::isInstance).map(action -> ((LfLoadAction) action).getLfLoad().getBus()).filter(Objects::nonNull).forEach(busesToSave::add);
         actions.stream().filter(LfHvdcAction.class::isInstance).map(action -> ((LfHvdcAction) action).getLfHvdc()).filter(Objects::nonNull)
                 .flatMap(hvdc -> Stream.of(hvdc.getBus1(), hvdc.getBus2())).filter(Objects::nonNull).forEach(busesToSave::add);
-        List<BusState> busStates = busesToSave.isEmpty() ? Collections.emptyList() : ElementState.save(busesToSave, BusState::save);
-
-        double[] targetVector = WoodburyEngine.computeTargetVector(loadFlowContext, disabledNetwork, actions);
-
-        if (!busStates.isEmpty()) {
-            ElementState.restore(busStates);
-        }
-        return targetVector;
+        return busesToSave.isEmpty() ? Collections.emptyList() : ElementState.save(busesToSave, BusState::save);
     }
 
     /**

@@ -130,20 +130,7 @@ public class WoodburyEngine {
         // induced by the injection change is distributed over the participating elements exactly as in a full DC load
         // flow (the target vector listens to these network changes). As for the slack distribution itself, restoring the
         // network state modified here is the caller's responsibility.
-        LfNetworkParameters networkParameters = parameters.getNetworkParameters();
-        lfActions.stream().filter(LfGeneratorAction.class::isInstance).map(LfGeneratorAction.class::cast)
-                .forEach(action -> action.apply(loadFlowContext.getNetwork(), null, networkParameters));
-        lfActions.stream().filter(LfLoadAction.class::isInstance).map(LfLoadAction.class::cast)
-                .forEach(action -> action.apply(loadFlowContext.getNetwork(), null, networkParameters));
-        // an HVDC action changing the active power set point of a line which is not operated in AC emulation changes
-        // the injections of its converter stations
-        lfActions.stream().filter(LfHvdcAction.class::isInstance).map(LfHvdcAction.class::cast)
-                .forEach(action -> {
-                    if (action.disablesAcEmulation()) {
-                        throw new PowsyblException("Hvdc action " + action.getId() + ": disabling AC emulation is not supported in DC");
-                    }
-                    action.apply(loadFlowContext.getNetwork(), null, networkParameters);
-                });
+        applyInjectionActions(loadFlowContext, lfActions);
 
         if (parameters.isDistributedSlack()) {
             distributeSlack(loadFlowContext.getNetwork(), remainingBuses, parameters.getBalanceType(), parameters.getNetworkParameters().isUseActiveLimits());
@@ -164,6 +151,35 @@ public class WoodburyEngine {
                     .forEach(column -> targetVectorArray[column] = 0);
         }
 
+        removeLostHvdcInjections(loadFlowContext, disabledNetwork, targetVectorArray);
+
+        return targetVectorArray;
+    }
+
+    /**
+     * Applies the generator, load and HVDC actions on the LF network: restoring it is the caller's responsibility.
+     */
+    public static void applyInjectionActions(DcLoadFlowContext loadFlowContext, List<LfAction> lfActions) {
+        LfNetworkParameters networkParameters = loadFlowContext.getParameters().getNetworkParameters();
+        lfActions.stream().filter(LfGeneratorAction.class::isInstance).map(LfGeneratorAction.class::cast)
+                .forEach(action -> action.apply(loadFlowContext.getNetwork(), null, networkParameters));
+        lfActions.stream().filter(LfLoadAction.class::isInstance).map(LfLoadAction.class::cast)
+                .forEach(action -> action.apply(loadFlowContext.getNetwork(), null, networkParameters));
+        // an HVDC action changing the active power set point of a line which is not operated in AC emulation changes
+        // the injections of its converter stations
+        lfActions.stream().filter(LfHvdcAction.class::isInstance).map(LfHvdcAction.class::cast)
+                .forEach(action -> {
+                    if (action.disablesAcEmulation()) {
+                        throw new PowsyblException("Hvdc action " + action.getId() + ": disabling AC emulation is not supported in DC");
+                    }
+                    action.apply(loadFlowContext.getNetwork(), null, networkParameters);
+                });
+    }
+
+    /**
+     * Removes from the target vector the injections of the HVDC lines in AC emulation which are lost.
+     */
+    public static void removeLostHvdcInjections(DcLoadFlowContext loadFlowContext, DisabledNetwork disabledNetwork, double[] targetVectorArray) {
         if (!disabledNetwork.getHvdcs().isEmpty()) {
             // an HVDC line in AC emulation (linear mode) injects the constant term p0 of its droop law in the target vector
             // through the right-hand side of its flow equation terms: when the line is lost, this injection is removed
@@ -181,8 +197,6 @@ public class WoodburyEngine {
                 }
             }
         }
-
-        return targetVectorArray;
     }
 
     /**
