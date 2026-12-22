@@ -846,7 +846,7 @@ class DcSensitivityAnalysisActionsTest extends AbstractSensitivityAnalysisTest {
                 new TrueCondition(), List.of("pstChange")));
 
         SensitivityAnalysisResult result;
-        DcSensitivityAnalysis.flowStatesSuperposition = flowStatesSuperposition;
+        DcFlowStatesCalculator.flowStatesSuperposition = flowStatesSuperposition;
         try {
             result = sensiRunner.run(network, factors, new SensitivityAnalysisRunParameters()
                     .setContingencies(contingencies)
@@ -854,7 +854,7 @@ class DcSensitivityAnalysisActionsTest extends AbstractSensitivityAnalysisTest {
                     .setOperatorStrategies(operatorStrategies)
                     .setActions(actions));
         } finally {
-            DcSensitivityAnalysis.flowStatesSuperposition = true;
+            DcFlowStatesCalculator.flowStatesSuperposition = true;
         }
 
         var opStratState = new SensitivityState("NE_NO_1", "strategyPstChange");
@@ -921,7 +921,7 @@ class DcSensitivityAnalysisActionsTest extends AbstractSensitivityAnalysisTest {
                 .setOperatorStrategies(operatorStrategies)
                 .setActions(actions));
         SensitivityAnalysisResult expectedResult;
-        DcSensitivityAnalysis.flowStatesSuperposition = false;
+        DcFlowStatesCalculator.flowStatesSuperposition = false;
         try {
             expectedResult = sensiRunner.run(network, factors, new SensitivityAnalysisRunParameters()
                     .setContingencies(contingencies)
@@ -929,7 +929,7 @@ class DcSensitivityAnalysisActionsTest extends AbstractSensitivityAnalysisTest {
                     .setOperatorStrategies(operatorStrategies)
                     .setActions(actions));
         } finally {
-            DcSensitivityAnalysis.flowStatesSuperposition = true;
+            DcFlowStatesCalculator.flowStatesSuperposition = true;
         }
 
         List<SensitivityState> states = expectedResult.getStateStatuses().stream().map(SensitivityAnalysisResult.SensitivityStateStatus::getState).toList();
@@ -1783,18 +1783,18 @@ class DcSensitivityAnalysisActionsTest extends AbstractSensitivityAnalysisTest {
 
         SensitivityAnalysisResult result = sensiRunner.run(network, factors, runParameters);
         SensitivityAnalysisResult onNetworkResult;
-        DcSensitivityAnalysis.generationSlackDistributionOnArrays = false;
+        DcFlowStatesCalculator.generationSlackDistributionOnArrays = false;
         try {
             onNetworkResult = sensiRunner.run(network, factors, runParameters);
         } finally {
-            DcSensitivityAnalysis.generationSlackDistributionOnArrays = true;
+            DcFlowStatesCalculator.generationSlackDistributionOnArrays = true;
         }
         SensitivityAnalysisResult loadFlowResult;
-        DcSensitivityAnalysis.flowStatesSuperposition = false;
+        DcFlowStatesCalculator.flowStatesSuperposition = false;
         try {
             loadFlowResult = sensiRunner.run(network, factors, runParameters);
         } finally {
-            DcSensitivityAnalysis.flowStatesSuperposition = true;
+            DcFlowStatesCalculator.flowStatesSuperposition = true;
         }
 
         for (SensitivityAnalysisResult expectedResult : List.of(onNetworkResult, loadFlowResult)) {

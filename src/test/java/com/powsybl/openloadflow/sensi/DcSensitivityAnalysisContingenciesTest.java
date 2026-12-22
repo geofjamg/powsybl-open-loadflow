@@ -297,11 +297,11 @@ class DcSensitivityAnalysisContingenciesTest extends AbstractSensitivityAnalysis
                 .setParameters(sensiParameters);
         SensitivityAnalysisResult result = sensiRunner.run(network, factors, runParameters);
         SensitivityAnalysisResult expectedResult;
-        DcSensitivityAnalysis.flowStatesSuperposition = false;
+        DcFlowStatesCalculator.flowStatesSuperposition = false;
         try {
             expectedResult = sensiRunner.run(network, factors, runParameters);
         } finally {
-            DcSensitivityAnalysis.flowStatesSuperposition = true;
+            DcFlowStatesCalculator.flowStatesSuperposition = true;
         }
 
         int comparedFlows = 0;
