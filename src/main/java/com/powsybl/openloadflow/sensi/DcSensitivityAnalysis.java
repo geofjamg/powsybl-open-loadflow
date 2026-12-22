@@ -1009,8 +1009,11 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
 
         var dcLoadFlowParameters = createDcLoadFlowParameters(lfNetworkParameters, matrixFactory, lfParameters, lfParametersExt);
 
-        if (lfParametersExt.isNetworkCacheEnabled()) {
-            var entry = NetworkCache.DC_SENSI_INSTANCE.get(network, new NetworkCache.DcSensiInput(lfParameters, topoConfig.toDcKeys()));
+        if (context != null || lfParametersExt.isNetworkCacheEnabled()) {
+            // the LF networks are kept for the next analysis, either by the context the caller has created, or by the
+            // cache for the network (the context wins if both are asked for)
+            var input = new NetworkCache.DcSensiInput(lfParameters, topoConfig.toDcKeys());
+            var entry = context != null ? context.getDcSensiEntry(network, input) : NetworkCache.DC_SENSI_INSTANCE.get(network, input);
             if (entry.getValues() == null) {
                 // Create networks including all necessary switches. The network is not modified and no variant is
                 // created: the LF networks are built on a hypothetical topology, which is kept with them in the cache.

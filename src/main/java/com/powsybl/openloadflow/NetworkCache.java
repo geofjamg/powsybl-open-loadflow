@@ -7,6 +7,7 @@
  */
 package com.powsybl.openloadflow;
 
+import com.powsybl.commons.PowsyblException;
 import com.powsybl.commons.extensions.Extension;
 import com.powsybl.iidm.network.*;
 import com.powsybl.iidm.network.extensions.*;
@@ -982,6 +983,11 @@ public class NetworkCache<I extends NetworkCache.Input<I>, V extends NetworkCach
         @Override
         public void close() {
             reset("close");
+            // a closed entry is not used any more: it does not have to be kept by the network
+            Network network = networkRef.get();
+            if (network != null) {
+                network.removeListener(this);
+            }
         }
     }
 
@@ -1052,11 +1058,54 @@ public class NetworkCache<I extends NetworkCache.Input<I>, V extends NetworkCach
         return cacheScope == null ? "" : connector + "scope '" + cacheScope + "'";
     }
 
+    /**
+     * Closes the entry if it cannot be used with the input.
+     *
+     * @return true if the entry has been closed
+     */
+    private boolean closeIfInputChanged(Entry<I, V> entry, Input<I> input, String description) {
+        String reason = input.hasChanged(entry.getInput());
+        if (reason == null) {
+            return false;
+        }
+        // release all resources
+        entry.close();
+        if (LOGGER.isInfoEnabled()) {
+            LOGGER.info("Network cache evicted for {} because of input change (reason={})", description, reason);
+        }
+        return true;
+    }
+
+    /**
+     * Prepares an entry which has already been used to be used again.
+     */
+    private void reuse(Entry<I, V> entry, String description) {
+        // restart from previous state
+        if (entry.getValues() != null) {
+            if (LOGGER.isInfoEnabled()) {
+                LOGGER.info("Network cache reused for {}", description);
+            }
+
+            entry.restart();
+        } else {
+            if (LOGGER.isInfoEnabled()) {
+                LOGGER.info("Network cache cannot be reused for {} because invalided (reasons={})",
+                        description, entry.getInvalidationReasons());
+            }
+            entry.clearInvalidationReasons();
+        }
+    }
+
+    /**
+     * The entry of the cache for a network, its working variant and the cache scope of the input: the cache keeps it
+     * until the network is garbage collected, the input changes or the cache is cleared.
+     */
     public Entry<I, V> get(Network network, Input<I> input) {
         Objects.requireNonNull(network);
         Objects.requireNonNull(input);
 
         String cacheScope = readCacheScope(input);
+        String description = describeEntry(network, cacheScope);
         Entry<I, V> entry;
         lock.lock();
         try {
@@ -1065,18 +1114,9 @@ public class NetworkCache<I extends NetworkCache.Input<I>, V extends NetworkCach
             entry = findEntry(network, cacheScope).orElse(null);
 
             // invalid cache if input has changed
-            if (entry != null) {
-                String reason = input.hasChanged(entry.getInput());
-                if (reason != null) {
-                    // release all resources
-                    entry.close();
-                    entries.remove(entry);
-                    entry = null;
-                    if (LOGGER.isInfoEnabled()) {
-                        LOGGER.info("Network cache evicted for {} because of input change (reason={})",
-                                describeEntry(network, cacheScope), reason);
-                    }
-                }
+            if (entry != null && closeIfInputChanged(entry, input, description)) {
+                entries.remove(entry);
+                entry = null;
             }
 
             if (entry == null) {
@@ -1084,8 +1124,7 @@ public class NetworkCache<I extends NetworkCache.Input<I>, V extends NetworkCach
                 entries.add(entry);
 
                 if (LOGGER.isInfoEnabled()) {
-                    LOGGER.info("Network cache created for {} ({} entries in cache)",
-                            describeEntry(network, cacheScope), entries.size());
+                    LOGGER.info("Network cache created for {} ({} entries in cache)", description, entries.size());
                 }
 
                 return entry;
@@ -1094,21 +1133,40 @@ public class NetworkCache<I extends NetworkCache.Input<I>, V extends NetworkCach
             lock.unlock();
         }
 
-        // restart from previous state
-        if (entry.getValues() != null) {
-            if (LOGGER.isInfoEnabled()) {
-                LOGGER.info("Network cache reused for {}", describeEntry(network, cacheScope));
-            }
+        reuse(entry, description);
 
-            entry.restart();
-        } else {
-            if (LOGGER.isInfoEnabled()) {
-                LOGGER.info("Network cache cannot be reused for {} because invalided (reasons={})",
-                        describeEntry(network, cacheScope), entry.getInvalidationReasons());
+        return entry;
+    }
+
+    /**
+     * Same as {@link #get(Network, Input)} for an entry which is kept by the caller instead of by the cache: the
+     * caller gives the entry it got from its previous call (null for the first one), uses the returned one instead,
+     * and closes it when it does not need it any more. Such an entry is never shared: it is the one of its owner,
+     * whatever the network, the variant and the cache scope are.
+     *
+     * @param ownedEntry the entry returned by the previous call, null if none
+     * @return the entry to use: {@code ownedEntry} if it can be used with the input, a new one otherwise
+     * ({@code ownedEntry} is then closed)
+     */
+    public Entry<I, V> renew(Entry<I, V> ownedEntry, Network network, Input<I> input) {
+        Objects.requireNonNull(network);
+        Objects.requireNonNull(input);
+
+        String description = "network '" + network.getId() + "' and variant '" + network.getVariantManager().getWorkingVariantId()
+                + "' (owned by the caller)";
+        if (ownedEntry != null) {
+            if (ownedEntry.getNetworkRef().get() != network || !ownedEntry.getWorkingVariantId().equals(network.getVariantManager().getWorkingVariantId())) {
+                throw new PowsyblException("A network cache entry cannot be used for another network or variant");
             }
-            entry.clearInvalidationReasons();
+            if (!closeIfInputChanged(ownedEntry, input, description)) {
+                reuse(ownedEntry, description);
+                return ownedEntry;
+            }
         }
-
+        Entry<I, V> entry = entryFactory.apply(network, input.copy());
+        if (LOGGER.isInfoEnabled()) {
+            LOGGER.info("Network cache created for {}", description);
+        }
         return entry;
     }
 

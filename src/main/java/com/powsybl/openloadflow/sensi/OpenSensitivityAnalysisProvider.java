@@ -151,6 +151,22 @@ public class OpenSensitivityAnalysisProvider implements SensitivityAnalysisProvi
                  SensitivityAnalysisParameters sensitivityAnalysisParameters,
                  ComputationManager computationManager,
                  ReportNode reportNode) throws ExecutionException {
+        return runSync(null, network, workingVariantId, factorReader, resultWriter, contingencies, variableSets, operatorStrategies,
+                actions, sensitivityAnalysisParameters, computationManager, reportNode);
+    }
+
+    private Void runSync(OpenSensitivityAnalysisContext context,
+                 Network network,
+                 String workingVariantId,
+                 SensitivityFactorReader factorReader,
+                 SensitivityResultWriter resultWriter,
+                 List<Contingency> contingencies,
+                 List<SensitivityVariableSet> variableSets,
+                 List<OperatorStrategy> operatorStrategies,
+                 List<Action> actions,
+                 SensitivityAnalysisParameters sensitivityAnalysisParameters,
+                 ComputationManager computationManager,
+                 ReportNode reportNode) throws ExecutionException {
 
         LOGGER.info("Version: {}", new PowsyblOpenLoadFlowVersion());
 
@@ -248,6 +264,7 @@ public class OpenSensitivityAnalysisProvider implements SensitivityAnalysisProvi
                 .filter(hvdcAction -> !hvdcAction.isAcEmulationEnabled().orElse(true))
                 .map(HvdcAction::getHvdcId)
                 .collect(java.util.stream.Collectors.toSet()));
+        analysis.setContext(context);
         analysis.analyse(network, workingVariantId, contingencies, operatorStrategies, actions, creationParameters, variableSets,
                 decoratedFactorReader, resultWriter, sensiReportNode, sensitivityAnalysisParametersExt, computationManager.getExecutor());
         return null;
@@ -274,6 +291,53 @@ public class OpenSensitivityAnalysisProvider implements SensitivityAnalysisProvi
             runParameters.getSensitivityAnalysisParameters(),
             runParameters.getComputationManager(),
             runParameters.getReportNode()), runParameters.getComputationManager().getExecutor());
+    }
+
+    /**
+     * Nothing is prepared at creation: what is kept depends on the analyses, it is created by the first one.
+     */
+    @Override
+    public SensitivityAnalysisContext createContext(Network network, String workingVariantId, SensitivityAnalysisParameters parameters) {
+        return new OpenSensitivityAnalysisContext(network, workingVariantId, parameters);
+    }
+
+    /**
+     * Same analysis as on the network of the context, but what can be kept for the next analysis is kept by the
+     * context, whatever the {@code networkCacheEnabled} parameter is. If the load flow parameters or the topology
+     * configuration differ from the ones of the previous analysis, what has been kept is released and created again.
+     */
+    @Override
+    public CompletableFuture<Void> run(SensitivityAnalysisContext context,
+                                       SensitivityFactorReader factorReader,
+                                       SensitivityResultWriter resultWriter,
+                                       SensitivityAnalysisRunParameters runParameters) {
+        Objects.requireNonNull(context);
+        Objects.requireNonNull(factorReader);
+        Objects.requireNonNull(resultWriter);
+        Objects.requireNonNull(runParameters);
+        if (!(context instanceof OpenSensitivityAnalysisContext openContext)) {
+            throw new PowsyblException("Sensitivity analysis context has not been created by this provider");
+        }
+
+        return CompletableFutureTask.runAsync(() -> {
+            openContext.beginAnalysis();
+            try {
+                return runSync(openContext,
+                    openContext.getNetwork(),
+                    openContext.getWorkingVariantId(),
+                    factorReader,
+                    resultWriter,
+                    runParameters.getContingencies(),
+                    runParameters.getVariableSets(),
+                    runParameters.getOperatorStrategies(),
+                    runParameters.getActions(),
+                    runParameters.getSensitivityAnalysisParameters(),
+                    runParameters.getComputationManager(),
+                    runParameters.getReportNode());
+            } finally {
+                openContext.endAnalysis();
+            }
+        }, runParameters.getComputationManager().getExecutor());
     }
 
     /**

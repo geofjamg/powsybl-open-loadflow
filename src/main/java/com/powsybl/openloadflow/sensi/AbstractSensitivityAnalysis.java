@@ -1725,6 +1725,15 @@ abstract class AbstractSensitivityAnalysis<V extends Enum<V> & Quantity, E exten
         this.hvdcLinesWithAcEmulationDisabledByAction = Objects.requireNonNull(hvdcLineIds);
     }
 
+    /**
+     * The context what is kept from one analysis to the next one is owned by, null if the caller has not created one.
+     */
+    protected OpenSensitivityAnalysisContext context;
+
+    public void setContext(OpenSensitivityAnalysisContext context) {
+        this.context = context;
+    }
+
     public abstract void analyse(Network network, String workingVariantId, List<Contingency> contingencies, List<OperatorStrategy> operatorStrategies,
                                  List<Action> actions, PropagatedContingencyCreationParameters creationParameters,
                                  List<SensitivityVariableSet> variableSets, SensitivityFactorReader factorReader,
