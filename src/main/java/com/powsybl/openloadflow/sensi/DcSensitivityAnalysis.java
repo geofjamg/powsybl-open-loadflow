@@ -544,7 +544,7 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
 
         functionValue = fixZeroFunctionReference(contingency, functionValue);
 
-        double unscaledSensi = unscaleSensitivity(factor, sensitivityValue);
+        double unscaledSensi = parameters.isFunctionReferenceOnly() ? Double.NaN : unscaleSensitivity(factor, sensitivityValue);
         if (!filterSensitivityValue(unscaledSensi, factor.getVariableType(), factor.getFunctionType(), parameters)) {
             resultWriter.writeSensitivityValue(factor.getIndex(), contingency != null ? contingency.getIndex() : -1, operatorStrategy != null ? operatorStrategy.getIndex() : -1,
                     unscaledSensi, unscaleFunction(factor, functionValue));

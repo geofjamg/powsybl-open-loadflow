@@ -1816,4 +1816,50 @@ class DcSensitivityAnalysisActionsTest extends AbstractSensitivityAnalysisTest {
         assertTrue(Math.abs(flowBus3 - flowBus2) > 1);
         assertTrue(Math.abs(flowBus3 - flowBus3Minus) > 1);
     }
+
+    /**
+     * With the function reference only option, the reference values of the functions are the same as without it, the
+     * sensitivities are not computed, and the variables of the factors are not read.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void testFunctionReferenceOnly(boolean dc) {
+        Network network = IeeeCdfNetworkFactory.create14();
+        SensitivityAnalysisParameters sensiParameters = createParameters(dc, "VL1_0", true)
+                .setOperatorStrategiesCalculationMode(SensitivityOperatorStrategiesCalculationMode.CONTINGENCIES_AND_OPERATOR_STRATEGIES);
+        List<Contingency> contingencies = List.of(
+                new Contingency("L4-5-1", new BranchContingency("L4-5-1")),
+                new Contingency("bus3", new BranchContingency("L2-3-1"), new BranchContingency("L3-4-1")));
+        List<Action> actions = List.of(new TerminalsConnectionAction("openLine", "L9-14-1", true));
+        List<OperatorStrategy> operatorStrategies = List.of(
+                new OperatorStrategy("strategyOpenLine", ContingencyContext.all(), new TrueCondition(), List.of("openLine")));
+        List<Branch> branches = network.getBranchStream().toList();
+        List<SensitivityFactor> factors = createFactorMatrix(List.of(network.getGenerator("B2-G")), branches);
+        // same functions, with a variable which is not in the network
+        List<SensitivityFactor> referenceOnlyFactors = branches.stream()
+                .map(branch -> new SensitivityFactor(SensitivityFunctionType.BRANCH_ACTIVE_POWER_1, branch.getId(),
+                        SensitivityVariableType.INJECTION_ACTIVE_POWER, "unused", false, ContingencyContext.all()))
+                .toList();
+
+        SensitivityAnalysisResult expectedResult = sensiRunner.run(network, factors, new SensitivityAnalysisRunParameters()
+                .setContingencies(contingencies).setParameters(sensiParameters).setOperatorStrategies(operatorStrategies).setActions(actions));
+        sensiParameters.setFunctionReferenceOnly(true);
+        SensitivityAnalysisResult result = sensiRunner.run(network, referenceOnlyFactors, new SensitivityAnalysisRunParameters()
+                .setContingencies(contingencies).setParameters(sensiParameters).setOperatorStrategies(operatorStrategies).setActions(actions));
+
+        assertEquals(expectedResult.getValues().size(), result.getValues().size());
+        assertEquals(branches.size() * 6, result.getValues().size());
+        boolean someNonZeroFlows = false;
+        for (int i = 0; i < expectedResult.getValues().size(); i++) {
+            SensitivityValue expected = expectedResult.getValues().get(i);
+            SensitivityValue actual = result.getValues().get(i);
+            assertEquals(expected.getFactorIndex(), actual.getFactorIndex());
+            assertEquals(expected.getContingencyIndex(), actual.getContingencyIndex());
+            assertEquals(expected.getOperatorStrategyIndex(), actual.getOperatorStrategyIndex());
+            assertEquals(expected.getFunctionReference(), actual.getFunctionReference(), 0d);
+            assertTrue(Double.isNaN(actual.getValue()));
+            someNonZeroFlows |= Math.abs(actual.getFunctionReference()) > 1;
+        }
+        assertTrue(someNonZeroFlows);
+    }
 }

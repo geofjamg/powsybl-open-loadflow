@@ -1364,6 +1364,21 @@ abstract class AbstractSensitivityAnalysis<V extends Enum<V> & Quantity, E exten
         return factorHolder;
     }
 
+    /**
+     * The element of the LF network a function is evaluated on, null if it is not in the LF network
+     */
+    private LfElement getFunctionElement(Network network, String functionId, SensitivityFunctionType functionType, LfNetwork lfNetwork,
+                                         Map<String, Bus> busCache, boolean breakers) {
+        if (isActivePowerFunctionType(functionType) || isCurrentFunctionType(functionType) || isReactivePowerFunctionType(functionType)) {
+            LfBranch branch = checkAndGetBranchOrLeg(network, functionId, functionType, lfNetwork);
+            return branch != null && branch.getBus1() != null && branch.getBus2() != null ? branch : null;
+        } else if (functionType == SensitivityFunctionType.BUS_VOLTAGE) {
+            checkBus(network, functionId, busCache, breakers);
+            return lfNetwork.getBusById(functionId);
+        }
+        throw createFunctionTypeNotSupportedException(functionType);
+    }
+
     private void readAndCheck(SensitivityFunctionType functionTypeToCheck, String functionIdToCheck, Network network,
                               boolean variableSet, SensitivityVariableType variableType, LfNetwork lfNetwork,
                               SensitivityFactorHolder<V, E> factorHolder, ContingencyContext contingencyContext,
@@ -1379,6 +1394,15 @@ abstract class AbstractSensitivityAnalysis<V extends Enum<V> & Quantity, E exten
             Pair<SensitivityFunctionType, String> updatedFunction = checkAndUpdateFunctionTypeBoundaryLine(network, functionTypeToCheck, functionIdToCheck);
             functionType = updatedFunction.getLeft();
             functionId = updatedFunction.getRight();
+        }
+        if (parameters.isFunctionReferenceOnly()) {
+            // the variable of the factor is not read: the factor is only valid for its function, and belongs to no
+            // group of factors, so that no sensitivity is computed
+            factorHolder.addFactor(new SingleVariableLfSensitivityFactor<>(factorIndex[0], variableId, functionId,
+                    getFunctionElement(network, functionId, functionType, lfNetwork, busCache, breakers), functionType,
+                    null, variableType, contingencyContext));
+            factorIndex[0]++;
+            return;
         }
         if (variableSet) {
             if (isActivePowerFunctionType(functionType) || isCurrentFunctionType(functionType)) {

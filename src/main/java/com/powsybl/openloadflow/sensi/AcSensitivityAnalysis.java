@@ -95,6 +95,9 @@ public class AcSensitivityAnalysis extends AbstractSensitivityAnalysis<AcVariabl
                 } else {
                     ref = unscaleFunction(factor, factor.getFunctionReference());
                 }
+                if (parameters.isFunctionReferenceOnly()) {
+                    sensi = Double.NaN;
+                }
                 if (!filterSensitivityValue(sensi, factor.getVariableType(), factor.getFunctionType(), parameters)) {
                     resultWriter.writeSensitivityValue(factor.getIndex(), contingencyIndex, operatorStrategyIndex, sensi, ref);
                 }
