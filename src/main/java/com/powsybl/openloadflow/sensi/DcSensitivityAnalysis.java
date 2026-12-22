@@ -1030,7 +1030,7 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
             // we need to recompute the participating elements because the connectivity changed
             if (rhsChanged) {
                 participatingElementsForThisConnectivity = lfParameters.isDistributedSlack()
-                        ? getParticipatingElementsOfSlackComponent(participatingElements, connectivityAnalysisResult.getSlackConnectedComponent())
+                        ? getRemainingParticipatingElements(participatingElements, disabledBuses)
                         : Collections.emptyList();
                 // Note: if a distributed slack is used, it will also be used to recompute the loadflow
             }
@@ -1044,15 +1044,15 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
     }
 
     /**
-     * The elements participating to the slack distribution once the network is reduced to the connected component of
-     * its slack bus. The participation of a load or of a generator does not depend on the rest of the network (for the
-     * balance types of a DC sensitivity analysis): they are the participating elements of the whole network which are
-     * in the component, and the buses of the component do not have to be gone through again for each contingency.
+     * The elements participating to the slack distribution once the network has lost buses. The participation of a load
+     * or of a generator does not depend on the rest of the network (for the balance types of a DC sensitivity
+     * analysis): they are the participating elements of the whole network which are on the remaining buses, and the
+     * buses do not have to be gone through again for each contingency.
      */
-    private static List<ParticipatingElement> getParticipatingElementsOfSlackComponent(List<ParticipatingElement> participatingElements, Set<LfBus> slackConnectedComponent) {
+    private static List<ParticipatingElement> getRemainingParticipatingElements(List<ParticipatingElement> participatingElements, Set<LfBus> disabledBuses) {
         List<ParticipatingElement> componentParticipatingElements = new ArrayList<>();
         for (ParticipatingElement participatingElement : participatingElements) {
-            if (slackConnectedComponent.contains(participatingElement.getLfBus())) {
+            if (!disabledBuses.contains(participatingElement.getLfBus())) {
                 componentParticipatingElements.add(new ParticipatingElement(participatingElement.getElement(), participatingElement.getFactor()));
             }
         }

@@ -15,7 +15,6 @@ import com.powsybl.openloadflow.dc.equations.DcEquationType;
 import com.powsybl.openloadflow.dc.equations.DcVariableType;
 import com.powsybl.openloadflow.equations.EquationSystem;
 import com.powsybl.openloadflow.graph.GraphConnectivity;
-import com.powsybl.openloadflow.graph.dtree.AbstractSetView;
 import com.powsybl.openloadflow.network.*;
 import com.powsybl.openloadflow.network.action.AbstractLfBranchAction;
 import com.powsybl.openloadflow.network.action.LfAction;
@@ -52,8 +51,6 @@ public final class ConnectivityBreakAnalysis {
 
         private final Set<String> elementsToReconnect;
 
-        private final Set<LfBus> slackConnectedComponent; // buses of connected component where the slack is
-
         private final int createdSynchronousComponents;
 
         private final DisabledElements disabledElements;
@@ -61,21 +58,19 @@ public final class ConnectivityBreakAnalysis {
         private final LfOperatorStrategy operatorStrategy;
 
         public ConnectivityAnalysisResult(PropagatedContingency propagatedContingency, LfOperatorStrategy operatorStrategy, LfNetwork network, Set<String> elementsToReconnect,
-                                          DisabledElements disabledElements, Set<LfBus> slackConnectedComponentBuses,
-                                          int createdSynchronousComponents) {
+                                          DisabledElements disabledElements, int createdSynchronousComponents) {
             this.propagatedContingency = propagatedContingency;
             this.operatorStrategy = operatorStrategy;
             this.network = Objects.requireNonNull(network);
             this.elementsToReconnect = elementsToReconnect;
             this.disabledElements = disabledElements;
-            this.slackConnectedComponent = slackConnectedComponentBuses;
             this.createdSynchronousComponents = createdSynchronousComponents;
         }
 
         public static ConnectivityAnalysisResult createNonBreakingConnectivityAnalysisResult(PropagatedContingency propagatedContingency,
                                                                                              LfOperatorStrategy operatorStrategy,
                                                                                              LfNetwork network) {
-            return new ConnectivityAnalysisResult(propagatedContingency, operatorStrategy, network, Collections.emptySet(), DisabledElements.NO_DISABLED_ELEMENTS, Collections.emptySet(), 0);
+            return new ConnectivityAnalysisResult(propagatedContingency, operatorStrategy, network, Collections.emptySet(), DisabledElements.NO_DISABLED_ELEMENTS, 0);
         }
 
         public PropagatedContingency getPropagatedContingency() {
@@ -88,10 +83,6 @@ public final class ConnectivityBreakAnalysis {
 
         public Set<LfBus> getDisabledBuses() {
             return disabledElements.disabledBuses;
-        }
-
-        public Set<LfBus> getSlackConnectedComponent() {
-            return slackConnectedComponent;
         }
 
         public Set<LfBranch> getPartialDisabledBranches() {
@@ -114,8 +105,7 @@ public final class ConnectivityBreakAnalysis {
 
         public ConnectivityAnalysisResult withOperatorStrategy(LfOperatorStrategy operatorStrategy) {
             return new ConnectivityAnalysisResult(this.propagatedContingency, operatorStrategy, this.network, this.elementsToReconnect, this.disabledElements,
-                    this.slackConnectedComponent, this.createdSynchronousComponents
-            );
+                    this.createdSynchronousComponents);
         }
     }
 
@@ -306,7 +296,6 @@ public final class ConnectivityBreakAnalysis {
                 Set<LfHvdc> hvdcsWithoutPower = PropagatedContingency.getHvdcsWithoutPower(lfNetwork, disabledBuses, connectivity);
                 connectivityAnalysisResult = new ConnectivityAnalysisResult(contingency, operatorStrategy, lfNetwork, elementsToReconnect,
                         new DisabledElements(disabledBuses, connectivity.getEdgesRemovedFromMainComponent(), hvdcsWithoutPower),
-                        AbstractSetView.copyIfNeeded(connectivity.getConnectedComponent(lfNetwork.getSynchronousNetworks().getFirst().getSlackBuses().getFirst())),
                         createdSynchronousComponents);
             }
         } finally {
