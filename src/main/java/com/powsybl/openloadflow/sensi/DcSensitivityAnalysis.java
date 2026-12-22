@@ -1030,7 +1030,7 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
             // we need to recompute the participating elements because the connectivity changed
             if (rhsChanged) {
                 participatingElementsForThisConnectivity = lfParameters.isDistributedSlack()
-                        ? getParticipatingElementsOfSlackComponent(participatingElements, connectivityAnalysisResult.getSlackConnectedComponent(), lfParameters, lfParametersExt)
+                        ? getParticipatingElementsOfSlackComponent(participatingElements, connectivityAnalysisResult.getSlackConnectedComponent())
                         : Collections.emptyList();
                 // Note: if a distributed slack is used, it will also be used to recompute the loadflow
             }
@@ -1045,15 +1045,11 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
 
     /**
      * The elements participating to the slack distribution once the network is reduced to the connected component of
-     * its slack bus. When the slack is distributed on the loads, the participation of a load does not depend on the
-     * rest of the network: they are the participating elements of the whole network which are in the component, and
-     * the buses of the component do not have to be gone through again for each contingency.
+     * its slack bus. The participation of a load or of a generator does not depend on the rest of the network (for the
+     * balance types of a DC sensitivity analysis): they are the participating elements of the whole network which are
+     * in the component, and the buses of the component do not have to be gone through again for each contingency.
      */
-    private List<ParticipatingElement> getParticipatingElementsOfSlackComponent(List<ParticipatingElement> participatingElements, Set<LfBus> slackConnectedComponent,
-                                                                                LoadFlowParameters lfParameters, OpenLoadFlowParameters lfParametersExt) {
-        if (lfParameters.getBalanceType() != LoadFlowParameters.BalanceType.PROPORTIONAL_TO_LOAD) {
-            return getParticipatingElements(slackConnectedComponent, lfParameters.getBalanceType(), lfParametersExt);
-        }
+    private static List<ParticipatingElement> getParticipatingElementsOfSlackComponent(List<ParticipatingElement> participatingElements, Set<LfBus> slackConnectedComponent) {
         List<ParticipatingElement> componentParticipatingElements = new ArrayList<>();
         for (ParticipatingElement participatingElement : participatingElements) {
             if (slackConnectedComponent.contains(participatingElement.getLfBus())) {
