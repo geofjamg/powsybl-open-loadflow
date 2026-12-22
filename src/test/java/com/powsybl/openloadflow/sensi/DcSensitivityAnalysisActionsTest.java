@@ -877,10 +877,11 @@ class DcSensitivityAnalysisActionsTest extends AbstractSensitivityAnalysisTest {
     /**
      * The flow states of the contingencies and operator strategies which only change phase shifts, and generations
      * when the slack is distributed on loads, are obtained from reference states plus the states of each change: same
-     * results as with a load flow for each state.
+     * results as with a load flow for each state. When the slack is distributed on generators, the states which share
+     * the same generation changes share their target vector, and only the phase shifts are superposed.
      */
     @ParameterizedTest
-    @EnumSource(value = LoadFlowParameters.BalanceType.class, names = {"PROPORTIONAL_TO_LOAD", "PROPORTIONAL_TO_GENERATION_P_MAX"})
+    @EnumSource(value = LoadFlowParameters.BalanceType.class, names = {"PROPORTIONAL_TO_LOAD", "PROPORTIONAL_TO_GENERATION_P_MAX", "PROPORTIONAL_TO_GENERATION_P"})
     void testFlowStatesSuperposition(LoadFlowParameters.BalanceType balanceType) {
         Network network = MetrixTutorialSixBusesFactory.create();
         runDcLf(network);

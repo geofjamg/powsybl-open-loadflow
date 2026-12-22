@@ -127,6 +127,10 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
     private record ReferenceFlowStatesKey(Set<LfBus> disabledBuses, Set<LfHvdc> lostHvdcs) {
     }
 
+    // the injection actions (generator, load, HVDC) are identified by their id, in the order they are applied
+    private record InjectionActionsFlowStatesKey(Set<LfBus> disabledBuses, Set<LfHvdc> lostHvdcs, List<String> injectionActionIds) {
+    }
+
     private static final int REFERENCE_FLOW_STATES_CACHE_SIZE = 128;
 
     /**
@@ -138,6 +142,14 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
     private final Map<ReferenceFlowStatesKey, ReferenceFlowStates> referenceFlowStatesCache = new LinkedHashMap<>(16, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<ReferenceFlowStatesKey, ReferenceFlowStates> eldest) {
+            return size() > REFERENCE_FLOW_STATES_CACHE_SIZE;
+        }
+    };
+
+    // only valid for one LF network: reset at the beginning of its analysis
+    private final Map<InjectionActionsFlowStatesKey, ReferenceFlowStates> injectionActionsFlowStatesCache = new LinkedHashMap<>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<InjectionActionsFlowStatesKey, ReferenceFlowStates> eldest) {
             return size() > REFERENCE_FLOW_STATES_CACHE_SIZE;
         }
     };
@@ -217,6 +229,7 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
 
     private void resetFlowStatesCaches() {
         referenceFlowStatesCache.clear();
+        injectionActionsFlowStatesCache.clear();
         unitTargetStates.clear();
         baseInjectionsData = null;
         baseInjectionsDataToCreate = true;
@@ -232,7 +245,10 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
     private DenseMatrix calculateFlowStates(DcLoadFlowContext loadFlowContext, List<ParticipatingElement> participatingElements,
                                             DisabledNetwork disabledNetwork, List<LfAction> actions, ReportNode reportNode,
                                             boolean baseInjections) {
-        if (!flowStatesSuperposition || !baseInjections || !isSlackDistributionLinear(loadFlowContext.getParameters(), actions)) {
+        if (flowStatesSuperposition && baseInjections && !isSlackDistributionLinear(loadFlowContext.getParameters(), actions)) {
+            return calculateFlowStatesWithInjectionActions(loadFlowContext, participatingElements, disabledNetwork, actions, reportNode);
+        }
+        if (!flowStatesSuperposition || !baseInjections) {
             double[] targetVector = computeTargetVector(loadFlowContext, participatingElements, disabledNetwork, actions);
             WoodburyEngine.getPhaseShiftTargets(loadFlowContext, disabledNetwork, actions).forEach((column, a1) -> targetVector[column] = a1);
             WoodburyEngine.solveDc(targetVector, loadFlowContext, reportNode);
@@ -292,6 +308,42 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
             }
             // the loads increase as much as the generation
             addStates(dx, -generationChange, reference.slackDistributionStates);
+        }
+        return new DenseMatrix(dx.length, 1, dx);
+    }
+
+    /**
+     * Flow states when the target vector is not linear with the injection changes of the actions (see
+     * {@link #isSlackDistributionLinear}): the target vector has to be computed with the actions applied on the LF
+     * network. But it only depends on these actions, on the lost buses and on the lost HVDC lines: the states which
+     * share them (the same preventive redispatching simulated after each contingency, for instance) share the target
+     * vector and the solution of the DC system, which are computed once. What differs from one state to another, the
+     * phase shifts of the lost or moved phase tap changers, does not change the balance: it is superposed.
+     */
+    private DenseMatrix calculateFlowStatesWithInjectionActions(DcLoadFlowContext loadFlowContext, List<ParticipatingElement> participatingElements,
+                                                                DisabledNetwork disabledNetwork, List<LfAction> actions, ReportNode reportNode) {
+        List<LfAction> injectionActions = new ArrayList<>();
+        List<String> injectionActionIds = new ArrayList<>();
+        for (LfAction action : actions) {
+            if (action instanceof LfGeneratorAction || action instanceof LfLoadAction || action instanceof LfHvdcAction) {
+                injectionActions.add(action);
+                injectionActionIds.add(action.getId());
+            }
+        }
+        InjectionActionsFlowStatesKey key = new InjectionActionsFlowStatesKey(Set.copyOf(disabledNetwork.getBuses()), Set.copyOf(disabledNetwork.getHvdcs()), injectionActionIds);
+        ReferenceFlowStates reference = injectionActionsFlowStatesCache.get(key);
+        if (reference == null) {
+            DisabledNetwork disabledNetworkWithoutBranches = new DisabledNetwork(disabledNetwork.getBuses(), Collections.emptySet(), disabledNetwork.getHvdcs());
+            double[] targetVector = computeTargetVector(loadFlowContext, participatingElements, disabledNetworkWithoutBranches, injectionActions);
+            double[] states = targetVector.clone();
+            WoodburyEngine.solveDc(states, loadFlowContext, reportNode);
+            reference = new ReferenceFlowStates(targetVector, states);
+            injectionActionsFlowStatesCache.put(key, reference);
+        }
+        double[] dx = reference.states.clone();
+        for (Map.Entry<Integer, Double> phaseShiftTarget : WoodburyEngine.getPhaseShiftTargets(loadFlowContext, disabledNetwork, actions).entrySet()) {
+            int column = phaseShiftTarget.getKey();
+            addStates(dx, phaseShiftTarget.getValue() - reference.targetVector[column], getUnitTargetStates(loadFlowContext, column, reportNode));
         }
         return new DenseMatrix(dx.length, 1, dx);
     }
