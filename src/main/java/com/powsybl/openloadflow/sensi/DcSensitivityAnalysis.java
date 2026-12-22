@@ -393,12 +393,19 @@ public class DcSensitivityAnalysis extends AbstractSensitivityAnalysis<DcVariabl
             return null;
         }
         Optional<DcGenerationSlackDistribution> slackDistribution = generationSlackDistributions.get(injectionActionIds);
-        if (slackDistribution == null) {
-            List<BusState> busStates = saveBusStates(loadFlowContext, participatingElements, injectionActions);
-            WoodburyEngine.applyInjectionActions(loadFlowContext, injectionActions);
-            slackDistribution = Optional.ofNullable(DcGenerationSlackDistribution.create(loadFlowContext));
-            if (!busStates.isEmpty()) {
+        if (slackDistribution == null && injectionActions.isEmpty()) {
+            slackDistribution = Optional.ofNullable(DcGenerationSlackDistribution.create(loadFlowContext, null));
+            generationSlackDistributions.put(List.of(), slackDistribution);
+        } else if (slackDistribution == null) {
+            // from the picture without injection action, which is taken first
+            DcGenerationSlackDistribution base = getGenerationSlackDistribution(loadFlowContext, participatingElements, Collections.emptyList(), Collections.emptyList());
+            if (base != null) {
+                List<BusState> busStates = saveBusStates(loadFlowContext, participatingElements, injectionActions);
+                WoodburyEngine.applyInjectionActions(loadFlowContext, injectionActions);
+                slackDistribution = Optional.ofNullable(DcGenerationSlackDistribution.create(loadFlowContext, base));
                 ElementState.restore(busStates);
+            } else {
+                slackDistribution = Optional.empty();
             }
             generationSlackDistributions.put(List.copyOf(injectionActionIds), slackDistribution);
         }

@@ -122,10 +122,13 @@ final class DcGenerationSlackDistribution {
     /**
      * Takes the picture of the LF network as it is: the injection actions to take into account have to be applied on it.
      *
+     * @param base the picture of the same LF network taken before these injection actions, null if there is none: the
+     *             target vector of the new picture is then deduced from the one of the base picture, instead of being
+     *             computed again from the LF network
      * @return null if the target vector of this network cannot be computed from a picture (slack distributed on loads,
      * several slack buses)
      */
-    static DcGenerationSlackDistribution create(DcLoadFlowContext loadFlowContext) {
+    static DcGenerationSlackDistribution create(DcLoadFlowContext loadFlowContext, DcGenerationSlackDistribution base) {
         DcLoadFlowParameters parameters = loadFlowContext.getParameters();
         ParticipationType participationType = null;
         if (parameters.isDistributedSlack()) {
@@ -137,22 +140,28 @@ final class DcGenerationSlackDistribution {
         LfNetwork lfNetwork = loadFlowContext.getNetwork();
         LfGenerator referenceGenerator = lfNetwork.getSynchronousNetworks().getFirst().getReferenceGenerator();
         int busCount = lfNetwork.getBuses().size();
-        int[] busColumns = new int[busCount];
+        int[] busColumns = base != null ? base.busColumns : new int[busCount];
+        double[] targetVectorTemplate = base != null ? base.targetVectorTemplate.clone() : null;
         double[] busMismatches = new double[busCount];
         boolean[] busParticipating = new boolean[busCount];
         List<LfGenerator> generators = new ArrayList<>();
         boolean referenceGeneratorFound = referenceGenerator == null;
         for (LfBus bus : lfNetwork.getBuses()) {
-            int column = loadFlowContext.getEquationSystem().getEquation(bus.getNum(), DcEquationType.BUS_TARGET_P)
-                    .filter(Equation::isActive)
-                    .map(Equation::getColumn)
-                    .orElse(-1);
-            if (column >= 0 && bus.isSlack()) {
-                // several slack buses: the target of a slack bus depends on the mismatch
-                return null;
-            }
-            busColumns[bus.getNum()] = column;
             busMismatches[bus.getNum()] = bus.getGenerationTargetP() - bus.getLoadTargetP();
+            if (base == null) {
+                int column = loadFlowContext.getEquationSystem().getEquation(bus.getNum(), DcEquationType.BUS_TARGET_P)
+                        .filter(Equation::isActive)
+                        .map(Equation::getColumn)
+                        .orElse(-1);
+                if (column >= 0 && bus.isSlack()) {
+                    // several slack buses: the target of a slack bus depends on the mismatch
+                    return null;
+                }
+                busColumns[bus.getNum()] = column;
+            } else if (busColumns[bus.getNum()] >= 0 && busMismatches[bus.getNum()] != base.busMismatches[bus.getNum()]) {
+                // the target of a bus is its mismatch (see DcTargetVector)
+                targetVectorTemplate[busColumns[bus.getNum()]] += busMismatches[bus.getNum()] - base.busMismatches[bus.getNum()];
+            }
             busParticipating[bus.getNum()] = bus.isParticipating() && !bus.isFictitious();
             for (LfGenerator generator : bus.getGenerators()) {
                 if (generator.isParticipating() || generator == referenceGenerator) {
@@ -164,7 +173,9 @@ final class DcGenerationSlackDistribution {
         if (!referenceGeneratorFound) {
             return null;
         }
-        double[] targetVectorTemplate = loadFlowContext.getTargetVector().getArray().clone();
+        if (targetVectorTemplate == null) {
+            targetVectorTemplate = loadFlowContext.getTargetVector().getArray().clone();
+        }
         return new DcGenerationSlackDistribution(targetVectorTemplate, busColumns, busMismatches, busParticipating, participationType,
                 parameters.getNetworkParameters().isUseActiveLimits(), generators, referenceGenerator);
     }
